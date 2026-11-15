@@ -14,6 +14,7 @@ rules for.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -58,24 +59,62 @@ _DEFAULT_MAX_CHARS = 6000
 _SYSTEM_PROMPT = load_prompt("ingest", "clean_system")
 
 
+# A crude, punctuation-based sentence boundary -- the last-resort splitting
+# unit (see chunk_text), not a linguistic sentence tokenizer: it only needs
+# to find *some* place to break a wall of text that has no blank lines and
+# no single newlines either, not identify real sentence boundaries (the
+# cleaning LLM call downstream does the real unit extraction). Covers
+# Latin-script terminal punctuation plus Greek's ano teleia (·, U+00B7/
+# U+0387 -- fonts/sources vary on which codepoint they use) since this
+# project's non-Gutenberg sources (Perseus) are routinely Greek/Latin.
+_SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?;··])\s+")
+
+
+def _split_nonempty(text: str, pattern: re.Pattern[str]) -> list[str]:
+    return [p for p in pattern.split(text) if p.strip()]
+
+
 def chunk_text(text: str, max_chars: int = _DEFAULT_MAX_CHARS) -> list[str]:
-    """Greedily groups paragraphs (blank-line-separated) into chunks no
-    larger than `max_chars`. A single paragraph longer than `max_chars` is
-    kept whole as its own oversized chunk rather than cut mid-sentence.
+    """Greedily groups a text into chunks no larger than `max_chars`,
+    splitting on the finest-grained boundary that actually exists in this
+    particular text -- blank-line-separated paragraphs if there are any,
+    falling back to single newlines, then to sentence-ish punctuation,
+    then (nothing splits it at all) the whole text as one chunk.
+
+    The fallbacks exist because "paragraph" assumes a source that actually
+    uses blank lines between them -- true for Project Gutenberg prose, not
+    for Perseus's plain-text exports, which separate verse/dialogue lines
+    with a single `\\n` and never use a blank line at all. Without a
+    fallback, `text.split("\\n\\n")` on such a source returns the *entire*
+    file as one "paragraph", which the original version of this function
+    then kept whole regardless of size -- confirmed live on Plato's
+    *Laws* (643,254 characters, zero `\\n\\n`): the entire file went into
+    one cleaning call, which returned zero usable units, for real LLM
+    cost. Each fallback level is tried only when the level above it found
+    no actual split (a single element back) -- a paragraph that's merely
+    long but one of several is left exactly as before, kept whole as its
+    own oversized chunk rather than escalated.
     """
-    paragraphs = [p for p in text.split("\n\n") if p.strip()]
+    units, joiner = _split_nonempty(text, re.compile(r"\n\n")), "\n\n"
+    if len(units) <= 1:
+        units, joiner = _split_nonempty(text, re.compile(r"\n")), "\n"
+    if len(units) <= 1:
+        units, joiner = _split_nonempty(text, _SENTENCE_BOUNDARY_RE), " "
+    if len(units) <= 1:
+        return [text] if text.strip() else []
+
     chunks: list[str] = []
     current: list[str] = []
     current_len = 0
-    for para in paragraphs:
-        para_len = len(para)
-        if current and current_len + para_len + 2 > max_chars:
-            chunks.append("\n\n".join(current))
+    for unit in units:
+        unit_len = len(unit)
+        if current and current_len + unit_len + len(joiner) > max_chars:
+            chunks.append(joiner.join(current))
             current, current_len = [], 0
-        current.append(para)
-        current_len += para_len + 2
+        current.append(unit)
+        current_len += unit_len + len(joiner)
     if current:
-        chunks.append("\n\n".join(current))
+        chunks.append(joiner.join(current))
     return chunks
 
 

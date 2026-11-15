@@ -31,10 +31,11 @@ def test_complete_via_claude_cli_parses_result_and_usage(monkeypatch):
             "output_tokens": 8,
         },
     }
-    captured_cmd = {}
+    captured = {}
 
     def fake_run(cmd, **kwargs):
-        captured_cmd["cmd"] = cmd
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
         return _fake_result(json.dumps(payload))
 
     monkeypatch.setattr(claude_cli_client.subprocess, "run", fake_run)
@@ -44,9 +45,12 @@ def test_complete_via_claude_cli_parses_result_and_usage(monkeypatch):
     assert result == ClaudeCliCompletion(
         content='["a", "b"]', finish_reason=None, prompt_tokens=112, completion_tokens=8, cost_usd=0.05
     )
-    cmd = captured_cmd["cmd"]
+    cmd = captured["cmd"]
     assert cmd[:2] == ["claude", "-p"]
-    assert "clean this" in cmd
+    # the prompt is piped via stdin (input=), never put on the command line --
+    # see complete_via_claude_cli's docstring for the ARG_MAX failure this avoids.
+    assert "clean this" not in cmd
+    assert captured["kwargs"]["input"] == "clean this"
     assert "--append-system-prompt" in cmd
     assert cmd[cmd.index("--append-system-prompt") + 1] == "you are a cleaner"
     assert "--restricted" in cmd
@@ -80,6 +84,64 @@ def test_complete_via_claude_cli_raises_on_error_payload(monkeypatch):
 
     with pytest.raises(claude_cli_client.LLMEmptyResponseError):
         complete_via_claude_cli("p", model="sonnet")
+
+
+def test_complete_via_claude_cli_retries_nonzero_exit_with_valid_json_and_no_message(monkeypatch):
+    # Observed live: exit code 1, but a fully-formed JSON payload on
+    # stdout -- stop_reason "stop_sequence", every usage counter 0,
+    # duration_api_ms 0 (never reached the model), no result/subtype text
+    # at all. The original check only inspected stdout-as-JSON when
+    # returncode == 0, so this fell through to the stderr branch, found
+    # stdout non-empty, and raised instead of retrying.
+    sleeps = []
+    monkeypatch.setattr(claude_cli_client.time, "sleep", lambda s: sleeps.append(s))
+    null_payload = {
+        "duration_api_ms": 0,
+        "stop_reason": "stop_sequence",
+        "total_cost_usd": 0,
+        "usage": {"input_tokens": 0, "output_tokens": 0},
+    }
+    attempts = [
+        _fake_result(json.dumps(null_payload), returncode=1),
+        _fake_result(json.dumps({"is_error": False, "result": "ok", "usage": {}})),
+    ]
+    monkeypatch.setattr(claude_cli_client.subprocess, "run", lambda cmd, **kwargs: attempts.pop(0))
+
+    result = complete_via_claude_cli("p", model="sonnet")
+
+    assert result.content == "ok"
+    assert len(sleeps) == 1
+
+
+def test_complete_via_claude_cli_retries_nonzero_exit_with_marker_in_json_result(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(claude_cli_client.time, "sleep", lambda s: sleeps.append(s))
+    attempts = [
+        _fake_result(json.dumps({"is_error": False, "result": "credit balance too low"}), returncode=1),
+        _fake_result(json.dumps({"is_error": False, "result": "ok", "usage": {}})),
+    ]
+    monkeypatch.setattr(claude_cli_client.subprocess, "run", lambda cmd, **kwargs: attempts.pop(0))
+
+    result = complete_via_claude_cli("p", model="sonnet")
+
+    assert result.content == "ok"
+    assert len(sleeps) == 1
+
+
+def test_complete_via_claude_cli_raises_on_nonzero_exit_with_real_json_message_not_retried(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(claude_cli_client.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(
+        claude_cli_client.subprocess,
+        "run",
+        lambda cmd, **kwargs: _fake_result(
+            json.dumps({"is_error": False, "result": "permission denied"}), returncode=1
+        ),
+    )
+
+    with pytest.raises(claude_cli_client.LLMEmptyResponseError, match="permission denied"):
+        complete_via_claude_cli("p", model="sonnet")
+    assert sleeps == []
 
 
 def test_complete_via_claude_cli_raises_on_nonzero_exit(monkeypatch):
@@ -127,6 +189,7 @@ def test_complete_via_claude_cli_raises_on_timeout(monkeypatch):
     "message",
     [
         "Claude AI usage limit reached|1696161600",
+        "You've hit your session limit · resets 10:20pm (America/Toronto)",
         "Error: credit balance too low",
         "429 rate limited, please retry later",
         "Overloaded (529): the API is temporarily overloaded",
@@ -156,6 +219,37 @@ def test_complete_via_claude_cli_retries_nonzero_exit_usage_limit_then_succeeds(
 
     assert result.content == "ok"
     assert sleeps == [3600.0]
+
+
+def test_complete_via_claude_cli_retries_silent_nonzero_exit_then_succeeds(monkeypatch):
+    # No recognizable marker on either stream -- observed live after a real
+    # usage-limit cutoff killed the process before it could print its own
+    # error. Must be retried the same as a recognized message, not raised.
+    sleeps = []
+    monkeypatch.setattr(claude_cli_client.time, "sleep", lambda s: sleeps.append(s))
+
+    attempts = [
+        _fake_result("", returncode=1, stderr=""),
+        _fake_result(json.dumps({"is_error": False, "result": "ok", "usage": {}})),
+    ]
+    monkeypatch.setattr(claude_cli_client.subprocess, "run", lambda cmd, **kwargs: attempts.pop(0))
+
+    result = complete_via_claude_cli("p", model="sonnet")
+
+    assert result.content == "ok"
+    assert len(sleeps) == 1
+
+
+def test_complete_via_claude_cli_raises_on_nonzero_exit_with_real_stderr_not_retried(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(claude_cli_client.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(
+        claude_cli_client.subprocess, "run", lambda cmd, **kwargs: _fake_result("", returncode=1, stderr="boom")
+    )
+
+    with pytest.raises(claude_cli_client.LLMEmptyResponseError, match="boom"):
+        complete_via_claude_cli("p", model="sonnet")
+    assert sleeps == []
 
 
 def test_complete_via_claude_cli_retries_is_error_usage_limit_then_succeeds(monkeypatch):

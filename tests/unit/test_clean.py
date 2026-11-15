@@ -19,6 +19,56 @@ def test_chunk_text_respects_max_chars():
     assert "".join(chunks).count("Paragraph") == 10
 
 
+def test_chunk_text_does_not_escalate_a_single_real_oversized_paragraph():
+    # A real paragraph split exists (two elements) -- the oversized one is
+    # kept whole as its own chunk, same as always; must NOT fall back to
+    # newline-splitting it just because it's long.
+    text = "short\n\n" + "line one\nline two\nline three " * 50
+    chunks = clean.chunk_text(text, max_chars=50)
+    assert chunks[0] == "short"
+    assert "\n\n" not in chunks[1]  # the oversized paragraph's own internal newlines survive untouched
+    assert "line one\nline two\nline three" in chunks[1]
+
+
+def test_chunk_text_falls_back_to_newline_split_when_no_blank_lines():
+    # Plato's Laws' real shape: many single-newline-separated lines, zero
+    # blank lines -- text.split("\n\n") alone would return this whole
+    # string as one oversized "paragraph" (the bug this fallback fixes).
+    lines = [f"line {i} " + "word " * 10 for i in range(30)]
+    text = "\n".join(lines)
+    chunks = clean.chunk_text(text, max_chars=300)
+    assert len(chunks) > 1
+    assert all(len(c) <= 300 for c in chunks)
+    # every line survives somewhere, none dropped
+    for i in range(30):
+        assert any(f"line {i} " in c for c in chunks)
+
+
+def test_chunk_text_falls_back_to_sentence_split_when_no_newlines_either():
+    # No newlines anywhere -- fall back one level further, to punctuation.
+    sentences = [f"This is sentence number {i} with some words." for i in range(20)]
+    text = " ".join(sentences)
+    chunks = clean.chunk_text(text, max_chars=200)
+    assert len(chunks) > 1
+    assert all(len(c) <= 200 for c in chunks)
+    for i in range(20):
+        assert any(f"sentence number {i} " in c for c in chunks)
+
+
+def test_chunk_text_keeps_whole_text_as_one_chunk_when_nothing_splits_at_all():
+    # No blank lines, no newlines, no sentence punctuation -- there's
+    # nowhere safe left to split, so the whole (oversized) text is kept
+    # whole rather than cut mid-word, same spirit as the original design.
+    text = "word " * 2000
+    chunks = clean.chunk_text(text, max_chars=300)
+    assert chunks == [text]
+
+
+def test_chunk_text_empty_input_returns_no_chunks():
+    assert clean.chunk_text("") == []
+    assert clean.chunk_text("   \n\n  ") == []
+
+
 def test_review_units_with_llm_leaves_correct_units_unchanged(monkeypatch):
     units = ["A correct unit.", "Another correct unit."]
     monkeypatch.setattr(clean, "call_llm_json", lambda *a, **k: units)

@@ -63,9 +63,15 @@ pay-per-token `ANTHROPIC_API_KEY`.
     ones (`"401"`, `"Invalid API key"`, `"Please run /login"` — a bad key
     or logged-out session is a configuration bug to fix, not something
     waiting resolves): `"usage limit reached"`, `"credit balance too
-    low"`, `"rate limited"`, `"overloaded"`, `"529"`. On a match, this
-    sleeps `usage_limit_retry_seconds` (default 1 hour) and retries the
-    exact same call, indefinitely, logging each wait so a long-running
+    low"`, `"rate limited"`, `"overloaded"`, `"529"`. A nonzero exit with
+    *nothing* on either stdout or stderr is treated the same way (observed
+    live: 671 consecutive silent failures partway through a real batch
+    run, clearing on their own within hours) -- every other failure this
+    backend has ever produced prints something identifiable somewhere, so
+    a totally silent cutoff is this condition wearing a different
+    costume, not a new kind of well-formed-but-empty error. On a match,
+    this sleeps `usage_limit_retry_seconds` (default 1 hour) and retries
+    the exact same call, indefinitely, logging each wait so a long-running
     batch script doesn't look hung. Any other failure (a real
     misconfiguration, a malformed reply, `claude` missing from PATH)
     raises immediately as before — this is a narrow, documented fallback
@@ -100,7 +106,20 @@ _USAGE_LIMIT_RETRY_SECONDS = 3600.0
 # Substrings that mean "this call failed because of quota/overload, not a
 # real bug" -- see module docstring for where this list comes from and why
 # the auth-specific markers from the same source are deliberately excluded.
-_USAGE_LIMIT_MARKERS = ("usage limit reached", "credit balance too low", "rate limited", "overloaded", "529")
+# "session limit" is a second, separate wording from the same underlying
+# condition: "usage limit reached" is the Anthropic API's own billing-error
+# text (from claude --help's --fallback-model list); "You've hit your
+# session limit · resets 10:20pm (America/Toronto)" is Claude Code's
+# own CLI-level message for the 5-hour window, observed live -- missing it
+# is exactly why a real session-limit hit went unretried and raised.
+_USAGE_LIMIT_MARKERS = (
+    "usage limit reached",
+    "session limit",
+    "credit balance too low",
+    "rate limited",
+    "overloaded",
+    "529",
+)
 
 
 def _is_usage_limit_message(message: str) -> bool:
@@ -143,8 +162,22 @@ def complete_via_claude_cli(
     `is_error: true` in the parsed reply) — the same exception types
     `llm_client.py`'s litellm-backed path raises for equivalent failures,
     so callers of either backend can catch one pair of types.
+
+    `prompt` is piped via stdin, never passed as a `claude -p <prompt>`
+    command-line argument -- argv (and the environment alongside it)
+    shares a single kernel-enforced size limit (`ARG_MAX`, 2MB on this
+    machine), and a long source-text chunk genuinely needs more room than
+    that: observed live during a real batch run, `OSError: [Errno 7]
+    Argument list too long`, deterministically on every call from the
+    point a large-enough prompt first appeared onward -- not a one-off,
+    since nothing about argv/env shrinks back down afterward either.
+    Piping sidesteps the limit entirely regardless of prompt size. `claude
+    -p` with no positional prompt argument reads it from stdin (confirmed
+    directly: `echo "..." | claude -p` answers normally) -- this is a
+    real, documented input mode, not a workaround relying on undocumented
+    behavior.
     """
-    cmd = ["claude", "-p", prompt, "--output-format", "json", "--model", model]
+    cmd = ["claude", "-p", "--output-format", "json", "--model", model]
     cmd += ["--restricted", "--disable-slash-commands"]
     if system:
         cmd += ["--append-system-prompt", system]
@@ -153,6 +186,7 @@ def complete_via_claude_cli(
         try:
             proc = subprocess.run(
                 cmd,
+                input=prompt,
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -166,22 +200,62 @@ def complete_via_claude_cli(
         except subprocess.TimeoutExpired as exc:
             raise LLMEmptyResponseError(f"claude -p did not finish within {timeout}s") from exc
 
-        if proc.returncode != 0:
-            stderr = (proc.stderr or "").strip()
-            if _is_usage_limit_message(stderr):
-                _wait_out_usage_limit(stderr, usage_limit_retry_seconds)
-                continue
-            raise LLMEmptyResponseError(f"claude -p exited {proc.returncode}: {stderr[:500]}")
+        stdout = (proc.stdout or "").strip()
+        stderr = (proc.stderr or "").strip()
+        payload: dict[str, Any] | None = None
+        parse_exc: json.JSONDecodeError | None = None
+        if stdout:
+            try:
+                payload = json.loads(stdout)
+            except json.JSONDecodeError as exc:
+                parse_exc = exc
 
-        try:
-            payload: dict[str, Any] = json.loads(proc.stdout)
-        except json.JSONDecodeError as exc:
-            raise LLMEmptyResponseError(f"claude -p produced non-JSON --output-format=json output: {exc}") from exc
+        if payload is None:
+            if proc.returncode != 0:
+                if _is_usage_limit_message(stderr) or (not stderr and not stdout):
+                    # A nonzero exit with *nothing* parseable on either
+                    # stream is treated the same as a recognized
+                    # usage-limit message, not raised outright: observed
+                    # live during a real batch run (671 consecutive silent
+                    # failures after 11 real calls over ~2 hours, clearing
+                    # on its own within hours) with no diagnostic text
+                    # anywhere to match against. Every other failure this
+                    # backend has ever produced -- a bad model name, a
+                    # missing binary, a real misconfiguration -- has always
+                    # printed *something* to one of the streams; a totally
+                    # silent cutoff is exactly what a session/usage limit
+                    # enforced below the CLI's own error reporting (killed
+                    # before it could print its own message) would look
+                    # like, not a sign of a well-formed error being
+                    # correctly empty.
+                    _wait_out_usage_limit(stderr or "(no output on either stream)", usage_limit_retry_seconds)
+                    continue
+                raise LLMEmptyResponseError(
+                    f"claude -p exited {proc.returncode}: {stderr[:500]} | stdout: {stdout[:500]}"
+                )
+            raise LLMEmptyResponseError(
+                f"claude -p produced non-JSON --output-format=json output: {parse_exc}"
+            ) from parse_exc
 
-        if payload.get("is_error"):
+        if payload.get("is_error") or proc.returncode != 0:
+            # A nonzero exit can carry a fully-formed, validly-parsed JSON
+            # payload too, not just empty/garbage output -- observed live:
+            # `stop_reason: "stop_sequence"`, every usage counter 0,
+            # `duration_api_ms: 0` (the call never actually reached the
+            # model), exit code 1, with no `result`/`subtype` text at all.
+            # The original version of this check only ran when
+            # `returncode == 0`, so this exact payload shape fell through
+            # to the stderr-based branch above, found stdout non-empty, and
+            # raised instead of retrying -- the gap this now closes. An
+            # empty message here gets the same "retry rather than raise"
+            # treatment as a recognized usage-limit string, for the same
+            # reason as the no-output case above.
             message = str(payload.get("result") or payload.get("subtype") or "")
-            if _is_usage_limit_message(message):
-                _wait_out_usage_limit(message, usage_limit_retry_seconds)
+            if _is_usage_limit_message(message) or not message:
+                _wait_out_usage_limit(
+                    message or f"(structured reply carried no error message, exit code {proc.returncode})",
+                    usage_limit_retry_seconds,
+                )
                 continue
             raise LLMEmptyResponseError(f"claude -p reported an error: {message}")
 
