@@ -57,6 +57,34 @@ def test_complete_via_claude_cli_parses_result_and_usage(monkeypatch):
     assert cmd[cmd.index("--model") + 1] == "sonnet"
 
 
+def test_complete_via_claude_cli_passes_effort_flag_when_given(monkeypatch):
+    calls = {}
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        return _fake_result(json.dumps({"is_error": False, "result": "ok", "usage": {}}))
+
+    monkeypatch.setattr(claude_cli_client.subprocess, "run", fake_run)
+
+    complete_via_claude_cli("p", model="sonnet", effort="medium")
+    cmd = calls["cmd"]
+    assert "--effort" in cmd
+    assert cmd[cmd.index("--effort") + 1] == "medium"
+
+
+def test_complete_via_claude_cli_omits_effort_flag_when_not_given(monkeypatch):
+    calls = {}
+
+    def fake_run(cmd, **kwargs):
+        calls["cmd"] = cmd
+        return _fake_result(json.dumps({"is_error": False, "result": "ok", "usage": {}}))
+
+    monkeypatch.setattr(claude_cli_client.subprocess, "run", fake_run)
+
+    complete_via_claude_cli("p", model="sonnet")
+    assert "--effort" not in calls["cmd"]
+
+
 def test_complete_via_claude_cli_omits_append_system_prompt_when_no_system(monkeypatch):
     calls = {}
 

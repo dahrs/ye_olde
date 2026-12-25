@@ -364,7 +364,11 @@ def _complete(
         cli_model = resolved_model[len(_CLAUDE_CLI_PREFIX) :] or "claude-sonnet-5"
         system_text, prompt_text = _render_cli_messages(messages)
         result = complete_via_claude_cli(
-            prompt_text, system=system_text, model=cli_model, timeout=settings.litellm_timeout_seconds
+            prompt_text,
+            system=system_text,
+            model=cli_model,
+            effort=settings.claude_cli_effort or None,
+            timeout=settings.litellm_timeout_seconds,
         )
         _usage["calls"] += 1
         _usage["prompt_tokens"] += result.prompt_tokens

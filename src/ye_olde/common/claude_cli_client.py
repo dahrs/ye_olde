@@ -145,6 +145,7 @@ def complete_via_claude_cli(
     *,
     system: str | None = None,
     model: str = "claude-sonnet-5",
+    effort: str | None = None,
     timeout: float = _DEFAULT_TIMEOUT_SECONDS,
     usage_limit_retry_seconds: float = _USAGE_LIMIT_RETRY_SECONDS,
 ) -> ClaudeCliCompletion:
@@ -154,7 +155,10 @@ def complete_via_claude_cli(
     condition rather than a real error — see module docstring.
     `model` is passed straight to `claude -p --model`, so any alias/full
     model name the CLI itself accepts works (`"sonnet"`, `"opus"`, a full
-    model ID, ...).
+    model ID, ...). `effort` (one of `claude -p --help`'s `--effort`
+    levels: `low`, `medium`, `high`, `xhigh`, `max`) is passed straight to
+    `claude -p --effort` when given, left to the CLI's own default
+    otherwise.
 
     Raises `LLMNotConfiguredError` if the `claude` binary isn't on PATH,
     `LLMEmptyResponseError` for anything else that went wrong and isn't a
@@ -181,6 +185,8 @@ def complete_via_claude_cli(
     cmd += ["--restricted", "--disable-slash-commands"]
     if system:
         cmd += ["--append-system-prompt", system]
+    if effort:
+        cmd += ["--effort", effort]
 
     while True:
         try:

@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     litellm_api_key: str = ""
     litellm_api_base: str = ""
 
+    # Only consulted when LITELLM_MODEL (or --model) is claude_code_cli/<...> -- passed straight
+    # to `claude -p --effort` (one of "low", "medium", "high", "xhigh", "max"; see `claude -p
+    # --help`). Left blank, the CLI's own default applies. Every other backend ignores this: a
+    # hosted-API/local-server call has no CLI session to set an effort level on.
+    claude_cli_effort: str = ""
+
     # A second, independent credential for OpenAI models hosted on AWS
     # Bedrock's Mantle endpoint (e.g. GPT-6 Sol/Luna/Astra, LITELLM_MODEL=
     # "bedrock_mantle/openai.gpt-6-sol") -- kept side by side with

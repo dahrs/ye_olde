@@ -558,21 +558,23 @@ def test_call_llm_json_dispatches_to_claude_cli_client_and_tracks_its_usage(monk
     result feeds the same `_usage` accumulator the litellm path uses.
     """
     from ye_olde.common.claude_cli_client import ClaudeCliCompletion
+    from ye_olde.config import Settings
 
     captured = {}
 
-    def fake_complete(prompt, *, system=None, model="sonnet", timeout=6000.0):
-        captured.update(prompt=prompt, system=system, model=model)
+    def fake_complete(prompt, *, system=None, model="sonnet", effort=None, timeout=6000.0):
+        captured.update(prompt=prompt, system=system, model=model, effort=effort)
         return ClaudeCliCompletion(
             content='["a", "b"]', finish_reason=None, prompt_tokens=112, completion_tokens=8, cost_usd=0.05
         )
 
     monkeypatch.setattr(llm_client, "complete_via_claude_cli", fake_complete)
+    monkeypatch.setattr(llm_client, "get_settings", lambda: Settings(claude_cli_effort="medium"))
 
     result = llm_client.call_llm_json("clean this", system="you are a cleaner", model="claude_code_cli/sonnet")
 
     assert result == ["a", "b"]
-    assert captured == {"prompt": "clean this", "system": "you are a cleaner", "model": "sonnet"}
+    assert captured == {"prompt": "clean this", "system": "you are a cleaner", "model": "sonnet", "effort": "medium"}
     usage = llm_client.get_usage_summary()
     assert usage == {"calls": 1, "prompt_tokens": 112, "completion_tokens": 8, "cost_usd": pytest.approx(0.05)}
 

@@ -142,6 +142,11 @@ for the full list, but the headline one: it draws on the *same* usage quota as y
 Claude Code sessions, so a large ingestion run competes with your own coding work for it. Meant for
 occasional runs, not the project's production ingestion path.
 
+`CLAUDE_CLI_EFFORT` (optional, e.g. `medium`) is this backend's one extra knob — passed straight to
+`claude -p --effort` (`low`, `medium`, `high`, `xhigh`, `max`; see `claude -p --help`). Left unset,
+the CLI's own default applies. Ignored by every other backend — a hosted-API/local-server call has
+no CLI session to set an effort level on.
+
 ## Local LLM (llama.cpp)
 
 The generation LLM (`LITELLM_MODEL`) doesn't have to be a hosted API — this repo is public, and
