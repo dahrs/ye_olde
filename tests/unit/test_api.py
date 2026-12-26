@@ -22,7 +22,7 @@ def test_translate_wires_content_words_through_fallback(monkeypatch):
     resolve_calls = []
 
     def fake_resolve(term, lang_a, year_a, lang_b, year_b, **kwargs):
-        resolve_calls.append((term, lang_a, year_a, lang_b, year_b))
+        resolve_calls.append((term, lang_a, year_a, lang_b, year_b, kwargs.get("lemma")))
         return FallbackResult(status="attested", form="wandreþ", note="attested in corpus")
 
     monkeypatch.setattr(api.fallback, "resolve", fake_resolve)
@@ -35,8 +35,10 @@ def test_translate_wires_content_words_through_fallback(monkeypatch):
 
     result = api.translate("Robin walks.", "eng", 2000, "enm", 1400)
 
-    # only the one content (non-name, non-punct) word went through fallback
-    assert resolve_calls == [("walk", "eng", 2000, "enm", 1400)]
+    # only the one content (non-name, non-punct) word went through fallback,
+    # queried by its surface form (the index holds inflected forms) with the
+    # lemma passed alongside
+    assert resolve_calls == [("walks", "eng", 2000, "enm", 1400, "walk")]
     assert result.sentence == "Robin wandreþ."
     statuses = {a.span: a.status for a in result.annotations}
     assert statuses["Robin"] == "name-passthrough"

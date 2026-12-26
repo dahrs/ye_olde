@@ -142,13 +142,13 @@ _GRC_ENG_SCORES: dict[tuple[str, str], float] = {
 
 
 def _fake_judgment_call(source_lookup: dict[tuple[str, str], float]):
-    def fake_call_llm_json(prompt: str, *, system: str, model: str | None = None) -> list[dict[str, float]]:
+    def fake_call_llm_json(prompt: str, *, system: str, model: str | None = None) -> dict[str, float]:
         # The prompt always starts "SOURCE (<lang>): <text>\n\nCANDIDATES (<lang>):\n0. <c0>\n1. <c1>...".
         source_line, _, candidates_block = prompt.partition("\n\nCANDIDATES")
         source_text = source_line.split(": ", 1)[1]
         candidate_lines = candidates_block.splitlines()[1:]
         candidates = [line.split(". ", 1)[1] for line in candidate_lines if line.strip()]
-        return [{"score": source_lookup.get((source_text, c), 0.0)} for c in candidates]
+        return {str(i): source_lookup.get((source_text, c), 0.0) for i, c in enumerate(candidates)}
 
     return fake_call_llm_json
 
@@ -180,7 +180,7 @@ def test_llm_judgment_align_empty_inputs_return_no_matches(monkeypatch):
 def test_llm_judgment_align_resumes_from_a_checkpoint_without_repaying(tmp_path, monkeypatch):
     call_count = 0
 
-    def counting_call(prompt: str, *, system: str, model: str | None = None) -> list[dict[str, float]]:
+    def counting_call(prompt: str, *, system: str, model: str | None = None) -> dict[str, float]:
         nonlocal call_count
         call_count += 1
         return _fake_judgment_call(_GRC_ENG_SCORES)(prompt, system=system, model=model)
@@ -228,3 +228,54 @@ def test_llm_judgment_scores_recovers_via_the_repair_retry(monkeypatch):
 
     assert scores == [0.9, 0.1]
     assert len(attempts) == 2  # exactly one repair retry, not a retry loop
+
+
+def test_llm_judgment_scores_ignores_an_extra_out_of_range_key_without_a_repair(monkeypatch):
+    # A miscounted reply (3 scores for 2 candidates) used to zero the whole
+    # batch; keyed by candidate number, the extra entry is simply dropped.
+    attempts = []
+
+    def overcounting_call(prompt: str, *, system: str, model: str | None = None) -> object:
+        attempts.append(prompt)
+        return {"0": 0.9, "1": 0.1, "2": 0.5}
+
+    monkeypatch.setattr(sentence_align, "call_llm_json", overcounting_call)
+
+    scores = sentence_align._llm_judgment_scores("a0", ["b0", "b1"], lang_a="grc", lang_b="eng", model=None)
+
+    assert scores == [0.9, 0.1]
+    assert len(attempts) == 1
+
+
+def test_llm_judgment_scores_keeps_first_reply_scores_when_the_repair_only_fills_the_gap(monkeypatch):
+    replies = iter([{"0": 0.9, "2": 0.3}, {"1": 0.2}])
+    prompts = []
+
+    def gappy_call(prompt: str, *, system: str, model: str | None = None) -> object:
+        prompts.append(prompt)
+        return next(replies)
+
+    monkeypatch.setattr(sentence_align, "call_llm_json", gappy_call)
+
+    scores = sentence_align._llm_judgment_scores("a0", ["b0", "b1", "b2"], lang_a="grc", lang_b="eng", model=None)
+
+    assert scores == [0.9, 0.2, 0.3]
+    assert "candidate(s) 1." in prompts[1]
+
+
+def test_llm_judgment_scores_zeroes_only_candidates_still_missing_after_repair(monkeypatch):
+    monkeypatch.setattr(sentence_align, "call_llm_json", lambda *a, **k: {"0": 0.8})
+
+    scores = sentence_align._llm_judgment_scores("a0", ["b0", "b1"], lang_a="grc", lang_b="eng", model=None)
+
+    assert scores == [0.8, 0.0]
+
+
+def test_llm_judgment_scores_rejects_a_wrong_length_unkeyed_list(monkeypatch):
+    # An unkeyed list of the wrong length can't say which entry is extra,
+    # so none of it is trusted.
+    monkeypatch.setattr(sentence_align, "call_llm_json", lambda *a, **k: [{"score": 0.9}] * 3)
+
+    scores = sentence_align._llm_judgment_scores("a0", ["b0", "b1"], lang_a="grc", lang_b="eng", model=None)
+
+    assert scores == [0.0, 0.0]

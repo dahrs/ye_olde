@@ -168,3 +168,20 @@ def test_lookup_sorts_by_confidence_descending(monkeypatch):
 
     results = retrieval.lookup("gladly", "enm", 1400, "eng", 1999)
     assert [r.pair_id for r in results] == ["high", "mid", "low"]
+
+
+def test_lookup_carries_the_matched_token_edit_distance_and_lemma(monkeypatch):
+    monkeypatch.setattr(retrieval, "get_settings", lambda: Settings(search_api_url="http://localhost:8000"))
+    hit = _lookup_result("p1", 0.9, matched_surface="Gladly", edit_distance=0, matched_lemma="gladly")
+    monkeypatch.setattr(retrieval.httpx, "get", lambda *a, **k: _FakeResponse({"results": [hit]}))
+
+    result = retrieval.lookup("gladly", "enm", 1400, "eng", 1999)[0]
+    assert (result.matched_surface, result.edit_distance, result.matched_lemma) == ("Gladly", 0, "gladly")
+
+
+def test_lookup_leaves_match_fields_none_for_an_older_search_api(monkeypatch):
+    monkeypatch.setattr(retrieval, "get_settings", lambda: Settings(search_api_url="http://localhost:8000"))
+    monkeypatch.setattr(retrieval.httpx, "get", lambda *a, **k: _FakeResponse({"results": [_lookup_result("p1", 0.9)]}))
+
+    result = retrieval.lookup("gladly", "enm", 1400, "eng", 1999)[0]
+    assert (result.matched_surface, result.edit_distance, result.matched_lemma) == (None, None, None)

@@ -79,6 +79,13 @@ class LookupHit(BaseModel):
     source_sentence: str
     citation: str
     confidence: float
+    # Which query-side token matched, how far its spelling is from the
+    # queried text (0 = exact), and that token's lemma from the alignment
+    # link the span came from. `None` from a search_api deployment older
+    # than these fields, or (lemma) for a hit with no link.
+    matched_surface: str | None = None
+    edit_distance: int | None = None
+    matched_lemma: str | None = None
 
 
 def lookup(text: str, lang: str, year: int, target_lang: str, target_year: int) -> list[LookupHit]:
@@ -114,6 +121,9 @@ def lookup(text: str, lang: str, year: int, target_lang: str, target_year: int) 
             source_sentence=hit["source_sentence"],
             citation=hit["citation"],
             confidence=hit["confidence"],
+            matched_surface=hit.get("matched_surface"),
+            edit_distance=hit.get("edit_distance"),
+            matched_lemma=hit.get("matched_lemma"),
         )
         for hit in hits
     ]

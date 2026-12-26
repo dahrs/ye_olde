@@ -33,8 +33,9 @@ by year server-side yet either, only one shard exists today), so the
 symmetric year-distance-decay preference an earlier version of this
 docstring described (closest attestation to `year_b` in either direction)
 has no year data to operate on anymore and isn't implemented here. Ranking
-falls back to `/lookup`'s own `confidence` (`retrieval.lookup` sorts by
-it). Restoring year-aware ranking needs `/lookup` to carry/filter by year
+is by how directly the word matched (exact spelling, then same lemma, then
+other near-spellings, see `_match_rank`), then by `/lookup`'s own
+`confidence`. Restoring year-aware ranking needs `/lookup` to carry/filter by year
 server-side first (§9, a genuine follow-up, not solved here) — a real,
 temporarily-lost capability, not silently dropped: flagged here and in the
 spec doc rather than left for someone to notice was missing.
@@ -82,34 +83,85 @@ class FallbackResult(BaseModel):
     note: str
 
 
-def resolve(term: str, lang_a: str, year_a: int, lang_b: str, year_b: int, *, top_k: int = 5) -> FallbackResult:
+def _match_rank(hit: retrieval.LookupHit, lemma: str | None) -> int | None:
+    """How directly `hit` matched the queried word: 0 for the exact
+    spelling, 1 for another form of the same lemma, 2 for a fuzzy match
+    whose lemma can't be compared, or `None` to reject it.
+
+    `/lookup` accepts near-spellings so that historical spelling variants
+    (`þat`/`that`) are found, but a near-spelling is just as often a
+    different word: live, `facies` (face) matched `rabies` and came back as
+    "madness", `puella` (girl) matched `mella` and came back as "honey". A
+    fuzzy hit whose lemma is known and differs from the query's is that
+    case, so it's rejected outright rather than ranked low.
+    """
+    same_lemma = (
+        lemma is not None and hit.matched_lemma is not None and hit.matched_lemma.casefold() == lemma.casefold()
+    )
+    if hit.edit_distance == 0:
+        return 0
+    if same_lemma:
+        return 1
+    if lemma is not None and hit.matched_lemma is not None:
+        return None
+    return 2
+
+
+def _best_attested(hits: list[retrieval.LookupHit], lemma: str | None) -> tuple[retrieval.LookupHit, str] | None:
+    # Unusable hits (no highlighted_span to extract a word-level form from,
+    # a rejected near-spelling, or below the confidence threshold) are
+    # dropped before ranking, so however many of them /lookup returns, they
+    # can never crowd out a usable one. Confirmed live (2026-11-06, first
+    # real `ang` data test): querying "bearn" surfaced two exact,
+    # 0.95-confidence sentence matches with no span ahead of the first
+    # spanned hit.
+    ranked: list[tuple[int, int, float, retrieval.LookupHit, str]] = []
+    for hit in hits:
+        rank = _match_rank(hit, lemma)
+        if hit.highlighted_span is None or rank is None or hit.confidence < _NATIVE_MATCH_THRESHOLD:
+            continue
+        # An unknown distance (an older search_api) sorts after every known one.
+        distance = hit.edit_distance if hit.edit_distance is not None else 1_000
+        ranked.append((rank, distance, -hit.confidence, hit, hit.highlighted_span))
+    if not ranked:
+        return None
+    _rank, _distance, _neg_confidence, hit, span = min(ranked, key=lambda entry: entry[:3])
+    return hit, span
+
+
+def resolve(
+    term: str,
+    lang_a: str,
+    year_a: int,
+    lang_b: str,
+    year_b: int,
+    *,
+    lemma: str | None = None,
+) -> FallbackResult:
     """Resolves `term` (a span in `lang_a`/`year_a`, already known to
     express a single sense) to its attested word-level form in
     `lang_b`/`year_b` — the native rung of spec §2's fallback chain, the
     only rung with real data behind it today. See module docstring for why
     this calls `retrieval.lookup`, not `retrieval.search`, and for the
     year-aware-ranking capability this currently lacks.
+
+    `term` should be the surface form as it appears in the sentence: the
+    index holds inflected forms, so a lemma like `disco` finds nothing
+    where the corpus has `Discite`. `lemma`, when known, is used twice:
+    to rank hits (exact spelling first, then any form of the same lemma,
+    see `_match_rank`) and, if the surface form finds nothing usable, as a
+    second query.
     """
-    hits = retrieval.lookup(term, lang_a, year_a, lang_b, year_b)
-    # Filter to usable hits (a real word-level span to extract a form from)
-    # *before* capping by top_k, not after -- a hit with no highlighted_span
-    # carries zero word-level information regardless of its own sentence-pair
-    # confidence, so letting it occupy one of the top_k slots can push a
-    # genuinely usable, lower-but-still-confident hit out of consideration
-    # entirely. Confirmed live (2026-11-06, first real `ang` data test):
-    # querying "bearn" surfaced two exact, 0.95-confidence sentence matches
-    # with no span ahead of the first spanned hit -- with the old
-    # filter-after-slicing order, those two wasted 2 of top_k=5's slots on
-    # hits that could never produce a form either way, pushing the actual
-    # best spanned candidate one slot closer to falling out of top_k.
-    usable = [(hit, hit.highlighted_span) for hit in hits if hit.highlighted_span is not None]
-    for hit, span in usable[:top_k]:
-        if hit.confidence >= _NATIVE_MATCH_THRESHOLD:
-            return FallbackResult(
-                status="attested",
-                form=span,
-                note=f"attested via {hit.citation or 'corpus'} lookup (confidence {hit.confidence:.2f})",
-            )
+    best = _best_attested(retrieval.lookup(term, lang_a, year_a, lang_b, year_b), lemma)
+    if best is None and lemma is not None and lemma.casefold() != term.casefold():
+        best = _best_attested(retrieval.lookup(lemma, lang_a, year_a, lang_b, year_b), lemma)
+    if best is not None:
+        hit, span = best
+        return FallbackResult(
+            status="attested",
+            form=span,
+            note=f"attested via {hit.citation or 'corpus'} lookup (confidence {hit.confidence:.2f})",
+        )
 
     return FallbackResult(
         status="anachronism-passthrough",

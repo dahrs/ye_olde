@@ -74,8 +74,10 @@ def _resolve_forms(
             continue
         if tag.upos not in _CONTENT_UPOS:
             continue  # function word: generation renders it directly, not looked up per-token
-        term = tag.lemma or tag.text
-        result = fallback.resolve(term, lang_a, year_a, lang_b, year_b)
+        # The surface form, not the lemma: the index holds inflected forms as
+        # they appear in the corpus. The lemma lets resolve() also accept
+        # other inflections of the same word, and is its second query.
+        result = fallback.resolve(tag.text, lang_a, year_a, lang_b, year_b, lemma=tag.lemma)
         forms.append(generation.GroundedForm(span=tag.text, form=result.form, status=result.status, note=result.note))
     return forms
 

@@ -57,7 +57,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 
@@ -259,40 +258,72 @@ def lexical_align(
     )
 
 
-def _normalize_judgment_reply(reply: object, *, batch_size: int) -> list[dict[str, Any]] | None:
-    if batch_size == 1 and isinstance(reply, dict):
-        reply = [reply]
-    if isinstance(reply, list) and len(reply) == batch_size and all(isinstance(x, dict) for x in reply):
-        return reply
-    return None
+def _keyed_judgment_scores(reply: object, *, batch_size: int) -> dict[int, float]:
+    """Extracts `{candidate_index: score}` from a judgment reply, keeping
+    only in-range indices whose score `parse_confidence` accepts.
+
+    The prompt asks for an object keyed by candidate number (`{"0": 0.9,
+    ...}`) so that a miscounted reply (66 entries for 65 candidates, a
+    real, frequent failure of the old array format) still says which
+    candidate each score belongs to, instead of invalidating the whole
+    batch. An unkeyed list is accepted only at exactly the right length,
+    since a list of the wrong length gives no way to tell which entry is
+    the extra or missing one.
+    """
+    raw: dict[int, object] = {}
+    if isinstance(reply, dict):
+        for key, value in reply.items():
+            try:
+                index = int(str(key).strip())
+            except ValueError:
+                continue
+            raw[index] = value.get("score") if isinstance(value, dict) else value
+    elif isinstance(reply, list) and len(reply) == batch_size:
+        for index, value in enumerate(reply):
+            raw[index] = value.get("score") if isinstance(value, dict) else value
+
+    scores: dict[int, float] = {}
+    for index, value in raw.items():
+        score = parse_confidence(value)
+        if 0 <= index < batch_size and score is not None:
+            scores[index] = score
+    return scores
 
 
-def _judgment_batch_with_repair(prompt: str, *, batch_size: int, model: str | None) -> list[dict[str, Any]]:
+def _judgment_batch_with_repair(prompt: str, *, batch_size: int, model: str | None) -> list[float]:
     """One LLM call scoring a whole batch of candidates against one source
-    unit, with one repair retry on a count/shape mismatch -- the same
-    "exactly one repair attempt, then degrade the batch rather than lose
-    it" shape as `ye_olde.ingest.survey.classify_links`'s own batch
-    repair, applied here to score objects instead of link decisions.
+    unit, with one repair retry for whichever candidates the reply left
+    unscored -- the same "exactly one repair attempt, then degrade rather
+    than lose it" shape as `ye_olde.ingest.survey.classify_links`'s own
+    batch repair. Only candidates still unscored after the repair get
+    0.0; every score that did come back keyed to a valid candidate is kept.
     """
     reply = call_llm_json(prompt, system=_LLM_JUDGMENT_SYSTEM_PROMPT, model=model)
-    normalized = _normalize_judgment_reply(reply, batch_size=batch_size)
-    if normalized is not None:
-        return normalized
+    scores = _keyed_judgment_scores(reply, batch_size=batch_size)
+    missing = [i for i in range(batch_size) if i not in scores]
+    if not missing:
+        return [scores[i] for i in range(batch_size)]
 
     repair_prompt = (
-        f"{prompt}\n\n---\n\nYour previous reply was: {reply!r}\n\nThat has the wrong shape. I gave you exactly "
-        f"{batch_size} numbered candidates above and need exactly {batch_size} score objects back, same order. "
-        "Reply again with ONLY the corrected JSON array, no prose, no markdown code fence."
+        f"{prompt}\n\n---\n\nYour previous reply was: {reply!r}\n\nIt is missing a usable score for candidate(s) "
+        f"{', '.join(str(i) for i in missing)}. I gave you exactly {batch_size} candidates, numbered 0 to "
+        f"{batch_size - 1}. Reply again with ONLY the corrected JSON object mapping every candidate number to its "
+        "score, no prose, no markdown code fence."
     )
     reply = call_llm_json(repair_prompt, system=_LLM_JUDGMENT_SYSTEM_PROMPT, model=model)
-    normalized = _normalize_judgment_reply(reply, batch_size=batch_size)
-    if normalized is not None:
-        return normalized
-
-    _log.warning(
-        "batch of %d candidates still malformed after repair retry, degrading to score 0.0: %r", batch_size, reply
-    )
-    return [{"score": 0.0} for _ in range(batch_size)]
+    # A repaired score overrides the first reply's; anything the repair
+    # omitted keeps the score the first reply gave it.
+    scores.update(_keyed_judgment_scores(reply, batch_size=batch_size))
+    missing = [i for i in range(batch_size) if i not in scores]
+    if missing:
+        _log.warning(
+            "%d of %d candidates still unscored after repair retry, scoring them 0.0 (candidates %s): %r",
+            len(missing),
+            batch_size,
+            missing,
+            reply,
+        )
+    return [scores.get(i, 0.0) for i in range(batch_size)]
 
 
 def _llm_judgment_scores(
@@ -310,8 +341,7 @@ def _llm_judgment_scores(
     prompt = f"SOURCE ({lang_a}): {source}\n\nCANDIDATES ({lang_b}):\n" + "\n".join(
         f"{i}. {c}" for i, c in enumerate(candidates)
     )
-    reply = _judgment_batch_with_repair(prompt, batch_size=len(candidates), model=model)
-    return [parse_confidence(item.get("score")) or 0.0 for item in reply]
+    return _judgment_batch_with_repair(prompt, batch_size=len(candidates), model=model)
 
 
 def llm_judgment_align(
@@ -341,8 +371,9 @@ def llm_judgment_align(
     two free aligners above), an interrupted run (e.g. hitting an API
     billing limit mid-document) has to resume from its last completed
     unit, never re-paying for ones already scored. A candidate whose batch
-    reply stayed malformed after one repair retry gets a score of `0.0`
-    (never a crash, never a silently-dropped unit) — see
+    reply left it unscored even after one repair retry gets a score of
+    `0.0` (never a crash, never a silently-dropped unit), and only that
+    candidate, not its whole batch — see
     `_judgment_batch_with_repair`.
 
     `lang_a`/`lang_b` are passed through only as a labeling hint in the

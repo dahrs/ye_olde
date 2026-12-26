@@ -41,7 +41,9 @@ from .config import get_settings
 from .embedding import embed_query
 from .schemas import HighlightedSpan, LookupResult, SearchResult
 
-_SHARD_RE = re.compile(r"^(?P<prefix>.+)/(?P<start>\d+)-(?P<end>\d+)\.parquet$")
+# Years can be negative (BC works, e.g. `pairs/grc_eng/-650-2024.parquet` or
+# `-650--400.parquet`), so each bound takes an optional leading minus sign.
+_SHARD_RE = re.compile(r"^(?P<prefix>.+)/(?P<start>-?\d+)-(?P<end>-?\d+)\.parquet$")
 _PAIRS_DIR_RE = re.compile(r"^pairs/(?P<lang_a>[a-z]+)_(?P<lang_b>[a-z]+)/")
 
 # How many raw FAISS candidates to fetch per shard before hybrid reranking —
@@ -655,24 +657,32 @@ def lookup_passages(
             # accepted ceiling is length-adaptive here too (see lexical's
             # own comment on why) — the real token string is on hand at
             # this stage, so pair_length just uses len() directly.
-            match_idx = {
-                idx
-                for idx in token_candidates
-                if idx < len(query_tokens)
-                and lexical.levenshtein(text, query_tokens[idx])
-                <= lexical.lookup_max_edit_distance(len(text) + len(query_tokens[idx]))
-            }
-            if not match_idx:
+            distances: dict[int, int] = {}
+            for idx in token_candidates:
+                if idx >= len(query_tokens):
+                    continue
+                distance = lexical.levenshtein(text, query_tokens[idx])
+                if distance <= lexical.lookup_max_edit_distance(len(text) + len(query_tokens[idx])):
+                    distances[idx] = distance
+            if not distances:
                 continue
 
+            # Closest token first, so an exact match's own link (if it has
+            # one) supplies the span ahead of a fuzzier token's elsewhere
+            # in the same sentence.
+            match_order = sorted(distances, key=lambda idx: (distances[idx], idx))
+            best_idx = match_order[0]
             other_tokens = row.get(other_tokens_key) or []
+            links = row.get("alignment_links") or []
             span = None
             matched_upos = matched_ner = matched_lemma = None
-            for link in row.get("alignment_links") or []:
-                if match_idx & set(link[link_query_key]):
+            for idx in match_order:
+                link = next((link for link in links if idx in link[link_query_key]), None)
+                if link is not None:
                     span_idx = link[link_other_key]
                     span = HighlightedSpan(token_idx=span_idx, surface=" ".join(other_tokens[i] for i in span_idx))
                     matched_upos, matched_ner, matched_lemma = _link_tags(link, query_prefix)
+                    best_idx = idx
                     break
             results.append(
                 LookupResult(
@@ -685,6 +695,8 @@ def lookup_passages(
                     matched_upos=matched_upos,
                     matched_ner=matched_ner,
                     matched_lemma=matched_lemma,
+                    matched_surface=query_tokens[best_idx],
+                    edit_distance=distances[best_idx],
                 )
             )
     if upos or ner:

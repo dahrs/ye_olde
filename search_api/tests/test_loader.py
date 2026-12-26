@@ -608,3 +608,16 @@ def test_to_search_result_maps_every_hit_field():
     result = loader._to_search_result(hit, 0.75)
 
     assert result.pair_id == "p1" and result.score == 0.75 and result.matched_lemma == "robin"
+
+
+def test_matching_shards_keeps_a_shard_with_a_bc_start_year(monkeypatch):
+    monkeypatch.setattr(loader, "_list_repo_files", lambda: ("pairs/grc_eng/-650-2024.parquet",))
+
+    assert loader._matching_shards("pairs/grc_eng", -700, 0) == ["pairs/grc_eng/-650-2024.parquet"]
+
+
+def test_matching_shards_filters_a_shard_whose_years_are_both_bc(monkeypatch):
+    monkeypatch.setattr(loader, "_list_repo_files", lambda: ("pairs/grc_eng/-650--400.parquet",))
+
+    assert loader._matching_shards("pairs/grc_eng", -500, None) == ["pairs/grc_eng/-650--400.parquet"]
+    assert loader._matching_shards("pairs/grc_eng", -300, None) == []

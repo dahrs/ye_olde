@@ -375,3 +375,55 @@ def test_lookup_no_match_returns_empty_results(monkeypatch) -> None:
     )
     assert response.status_code == 200
     assert response.json()["results"] == []
+
+
+def test_lookup_reports_the_matched_token_and_its_edit_distance(monkeypatch) -> None:
+    _patch_shards(monkeypatch)
+
+    exact = client.get(
+        "/lookup",
+        params={"text": "sooth", "lang": "eng", "year": 1999, "target_lang": "enm", "target_year": 1400},
+    ).json()["results"]
+    fuzzy = client.get(
+        "/lookup",
+        params={"text": "soothe", "lang": "eng", "year": 1999, "target_lang": "enm", "target_year": 1400},
+    ).json()["results"]
+
+    assert (exact[0]["matched_surface"], exact[0]["edit_distance"]) == ("sooth", 0)
+    assert (fuzzy[0]["matched_surface"], fuzzy[0]["edit_distance"]) == ("sooth", 1)
+
+
+def test_lookup_takes_the_span_from_the_closest_matching_token(monkeypatch) -> None:
+    # Both "mella" (fuzzy) and "puella" (exact) match the query "puella";
+    # the span must come from puella's link, not from whichever link is
+    # listed first.
+    rows = [
+        {
+            "pair_id": "p1",
+            "source": {"lang_code": "lat", "year": 2},
+            "target": {"lang_code": "eng", "year": 1855},
+            "source_text": "mella puella",
+            "target_text": "honey girl",
+            "source_tokens": ["mella", "puella"],
+            "target_tokens": ["honey", "girl"],
+            "citation": None,
+            "sentence_confidence": 0.9,
+            "alignment_links": [
+                {"source_idx": [0], "target_idx": [0], "source_lemma": "mel"},
+                {"source_idx": [1], "target_idx": [1], "source_lemma": "puella"},
+            ],
+        }
+    ]
+    _patch_shards(monkeypatch, rows)
+
+    results = client.get(
+        "/lookup",
+        params={"text": "puella", "lang": "lat", "year": 2, "target_lang": "eng", "target_year": 1855},
+    ).json()["results"]
+
+    assert results[0]["highlighted_span"] == {"token_idx": [1], "surface": "girl"}
+    assert (results[0]["matched_surface"], results[0]["edit_distance"], results[0]["matched_lemma"]) == (
+        "puella",
+        0,
+        "puella",
+    )

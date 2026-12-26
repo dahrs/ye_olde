@@ -79,6 +79,15 @@ class LookupResult(BaseModel):
     matched_upos: str | None = None
     matched_ner: str | None = None
     matched_lemma: str | None = None
+    # The query-side token this hit actually matched and its (case-
+    # insensitive) edit distance from the queried text: 0 for an exact
+    # match. /lookup accepts fuzzy matches (spelling variants), so without
+    # these a client can't tell `facies` matching `facies` from `facies`
+    # matching `rabies`. When several tokens in the sentence match, these
+    # describe the closest one, which is also the one whose alignment link
+    # the highlighted span is taken from, if it has one.
+    matched_surface: str | None = None
+    edit_distance: int | None = None
 
 
 class LookupQuery(BaseModel):

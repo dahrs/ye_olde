@@ -44,14 +44,11 @@ def test_resolve_skips_a_hit_with_no_highlighted_span(monkeypatch):
     assert result.form == "gaeth"
 
 
-def test_resolve_does_not_let_unusable_hits_exhaust_the_top_k_budget(monkeypatch):
+def test_resolve_does_not_let_many_unusable_hits_hide_a_usable_one(monkeypatch):
     # Regression test for the bug found live (2026-11-06) querying "bearn"
-    # against real ang/eng data: more no-span hits than fit in top_k=5 sat
-    # ahead of the first usable (spanned) hit in confidence order. Filtering
-    # *after* slicing to top_k would scan five unusable hits, find nothing,
-    # and wrongly fall back to anachronism-passthrough -- the fix filters
-    # for usable hits first, then caps by top_k, so the one real match past
-    # the old cutoff is still found.
+    # against real ang/eng data: several no-span hits sat ahead of the
+    # first usable (spanned) hit in confidence order. Unusable hits are
+    # dropped before ranking, so the real match is still found.
     hits = [_hit(None, 0.99 - i * 0.01) for i in range(5)] + [_hit("gaeth", 0.8)]
     monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
     result = fallback.resolve("goes", "eng", 2000, "enm", 1400)
@@ -102,3 +99,61 @@ def test_resolve_loan_raises_not_implemented():
 def test_resolve_constructed_raises_not_implemented():
     with pytest.raises(NotImplementedError, match="constructed-compound"):
         fallback.resolve_constructed("term", "eng", 2000, "enm", 1400)
+
+
+def test_resolve_prefers_an_exact_match_over_a_more_confident_fuzzy_one(monkeypatch):
+    hits = [
+        _hit("madness", 0.95, matched_surface="rabies", edit_distance=2),
+        _hit("face", 0.8, matched_surface="facies", edit_distance=0),
+    ]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("facies", "lat", 2, "eng", 1855)
+    assert result.form == "face"
+
+
+def test_resolve_rejects_a_near_spelling_of_a_different_lemma(monkeypatch):
+    # Found live (2026-12-25): puella (girl) matched mella and came back "honey".
+    hits = [_hit("honey", 0.95, matched_surface="mella", edit_distance=2, matched_lemma="mel")]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("puella", "lat", 2, "eng", 1855, lemma="puella")
+    assert result.status == "anachronism-passthrough"
+
+
+def test_resolve_accepts_another_inflection_of_the_same_lemma(monkeypatch):
+    hits = [_hit("learn", 0.9, matched_surface="Discite", edit_distance=3, matched_lemma="disco")]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("discit", "lat", 2, "eng", 1855, lemma="disco")
+    assert result.form == "learn"
+
+
+def test_resolve_ranks_a_same_lemma_match_ahead_of_an_uncomparable_fuzzy_one(monkeypatch):
+    hits = [
+        _hit("unknown", 0.95, matched_surface="curas", edit_distance=1),
+        _hit("cares", 0.8, matched_surface="curae", edit_distance=1, matched_lemma="cura"),
+    ]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("cura", "lat", 2, "eng", 1855, lemma="cura")
+    assert result.form == "cares"
+
+
+def test_resolve_queries_the_lemma_when_the_surface_form_finds_nothing(monkeypatch):
+    queried = []
+
+    def fake_lookup(text, *a, **k):
+        queried.append(text)
+        if text == "disco":
+            return [_hit("learn", 0.9, matched_surface="disco", edit_distance=0, matched_lemma="disco")]
+        return []
+
+    monkeypatch.setattr(fallback.retrieval, "lookup", fake_lookup)
+    result = fallback.resolve("discimus", "lat", 2, "eng", 1855, lemma="disco")
+    assert queried == ["discimus", "disco"]
+    assert result.form == "learn"
+
+
+def test_resolve_keeps_accepting_fuzzy_spelling_variants_when_no_lemma_is_known(monkeypatch):
+    # þat/that-style historical spelling variants are why /lookup is fuzzy.
+    hits = [_hit("that", 0.9, matched_surface="þat", edit_distance=1)]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("that", "eng", 2000, "enm", 1400)
+    assert result.form == "that"
