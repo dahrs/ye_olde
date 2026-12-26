@@ -243,8 +243,8 @@ way.
 
 ## Corpus ingestion & indexing scripts
 
-Seven CLI scripts; four of them run in order to go from a URL to what `search_api/` serves. All
-seven are plain `argparse` scripts — `--help` on any of them lists the full flag set; this section
+Seven Python CLI scripts, plus one shell script that batches step 1; four of them run in order to go from a URL to what `search_api/` serves. All
+seven Python ones are plain `argparse` scripts — `--help` on any of them lists the full flag set; this section
 covers the common path. The other three, `survey_catalog.py`, `acquire_structured_catalog.py`, and
 `split_mixed_source.py`, are **not** part of that normal sequence — each is a standalone,
 occasional-use tool for one specific situation (see below), never run as a routine step and never
@@ -357,6 +357,16 @@ much the LLM is involved — see `align.py`'s own module docstring for the full 
 builds the WordNet sense-id index first (step 3 below) if it's missing or incomplete, before any
 real alignment work starts — no separate manual step needed, though running step 3 standalone
 ahead of time (e.g. overnight) avoids that wait blocking your first real run.
+
+To align the whole Perseus corpus, `scripts/align_perseus_batch.sh` runs this script on every
+`data/raw/*Perseus_Digital_Library` folder that isn't finished yet:
+```
+setsid nohup scripts/align_perseus_batch.sh >/dev/null 2>&1 < /dev/null &   # keeps running after you log out
+tail -f logs/perseus_batch.log                                              # progress
+```
+It uses the Claude Code subscription (the model is set at the top of the script), waits out usage
+limits, and stops after 3 failures in a row. It can be stopped and restarted at any time; run only
+one copy at once.
 
 **Per-language tagging: tool-first (Stanza), LLM elsewhere (spec §3d)** — `ye_olde.ingest.annotators`
 registers every language Stanza has a full pos+lemma+depparse pipeline for (87, as of Stanza's
