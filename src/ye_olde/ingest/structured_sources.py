@@ -46,7 +46,9 @@ never silently presented as a period-appropriate human translator's work.
 from __future__ import annotations
 
 import html.entities
+import itertools
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 from xml.etree import ElementTree
@@ -57,6 +59,7 @@ from pydantic import BaseModel
 from ..common.llm_client import call_llm_json
 from ..common.logging import get_logger
 from ..prompt import load_prompt
+from .corpus_files import authors_plausibly_match
 
 _log = get_logger(__name__)
 
@@ -294,6 +297,16 @@ def _text_excluding_skipped(elem: ElementTree.Element) -> str:
     return "".join(parts)
 
 
+def _first_book_number(root: ElementTree.Element) -> int | None:
+    """The first numbered `book` division in a TEI document, or `None` if it has none."""
+    for elem in root.iter():
+        if _local_tag(elem).startswith("div") and "book" in (elem.get("type"), elem.get("subtype")):
+            number = elem.get("n", "")
+            if number.isdigit():
+                return int(number)
+    return None
+
+
 def _tei_header_text(root: ElementTree.Element, path: str) -> str | None:
     el = root.find(path)
     return el.text.strip() if el is not None and el.text else None
@@ -415,13 +428,98 @@ def _composition_year(title: str, author: str, *, model: str | None) -> tuple[in
     return None
 
 
+# Measured over all 45 Perseus works that publish several files for one slot: alternate editions of
+# the same text share at least 0.73 of the shorter one's phrases, separate parts at most 0.15.
+_SAME_TEXT_MIN_OVERLAP = 0.4
+_PHRASE_WORDS = 4
+# Alternates this close in length are equally complete, so the one Perseus lists last wins.
+_LENGTH_TIE_RATIO = 0.98
+
+
+@dataclass(frozen=True)
+class _ResolvedFile:
+    document: ResolvedDocument
+    first_book: int | None
+
+
+def _phrases(text: str) -> set[tuple[str, ...]]:
+    """Every run of `_PHRASE_WORDS` words, ignoring accents, case and i/j, u/v spelling."""
+    decomposed = unicodedata.normalize("NFD", text.lower())
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c)).replace("j", "i").replace("v", "u")
+    words = re.findall(r"[^\W\d_]+", plain)
+    return set(zip(*(words[i:] for i in range(_PHRASE_WORDS)), strict=False))
+
+
+def _same_slot(a: ResolvedDocument, b: ResolvedDocument) -> bool:
+    """Whether `acquire._find_overwrite_target` would write `a` and `b` to the same file."""
+    if a.role != b.role or a.lang_code != b.lang_code:
+        return False
+    return a.role == "edition" or (a.year == b.year and authors_plausibly_match(a.author, b.author))
+
+
+def _combine_slot(files: list[_ResolvedFile]) -> ResolvedDocument:
+    """Reduces several files competing for one slot to the most complete text.
+
+    Perseus publishes both alternate editions of a whole text and separate
+    parts of it (Diodorus's Books 1-5, 11-17 and 18-20) as equal siblings,
+    with no reliable tag to tell them apart -- one Livy file tags 142 books
+    because it includes summaries of the lost ones. Shared phrasing does
+    tell them apart, so this picks the set of non-overlapping files with
+    the most text: every part of a split work, or one alternate edition.
+    """
+    if len(files) == 1:
+        return files[0].document
+
+    phrases = [_phrases(f.document.content) for f in files]
+    overlapping = {
+        (i, j)
+        for i, j in itertools.combinations(range(len(files)), 2)
+        if len(phrases[i] & phrases[j]) >= _SAME_TEXT_MIN_OVERLAP * min(len(phrases[i]), len(phrases[j]))
+    }
+    candidates = [
+        chosen
+        for size in range(1, len(files) + 1)
+        for chosen in itertools.combinations(range(len(files)), size)
+        if overlapping.isdisjoint(itertools.combinations(chosen, 2))
+    ]
+    lengths = {chosen: sum(len(files[i].document.content) for i in chosen) for chosen in candidates}
+    longest = max(lengths.values())
+    best = max((c for c in candidates if lengths[c] >= _LENGTH_TIE_RATIO * longest), key=lambda c: c[::-1])
+
+    parts = [files[i] for i in best]
+    last = parts[-1].document
+    books = [p.first_book for p in parts if p.first_book is not None]
+    if len(books) == len(parts):
+        parts = [part for _, part in sorted(zip(books, parts, strict=True), key=lambda pair: pair[0])]
+    _log.info(
+        "%s (%s %s): using %s out of %s",
+        last.title,
+        last.lang_code,
+        last.role,
+        [p.document.origin_url.rsplit("/", 1)[-1] for p in parts],
+        [f.document.origin_url.rsplit("/", 1)[-1] for f in files],
+    )
+    return last.model_copy(update={"content": "\n".join(p.document.content for p in parts)})
+
+
+def _combine_files(files: list[_ResolvedFile]) -> list[ResolvedDocument]:
+    slots: list[list[_ResolvedFile]] = []
+    for file in files:
+        slot = next((s for s in slots if _same_slot(s[0].document, file.document)), None)
+        if slot is None:
+            slots.append([file])
+        else:
+            slot.append(file)
+    return [_combine_slot(slot) for slot in slots]
+
+
 def _resolve_perseus_work(cts_url: str, *, model: str | None) -> list[ResolvedDocument]:
     response = httpx.get(cts_url, timeout=_HTTP_TIMEOUT_SECONDS, headers={"User-Agent": _USER_AGENT})
     response.raise_for_status()
     work_lang, title, entries = _parse_cts_work(response.content)
     base_url = cts_url.rsplit("/", 1)[0] + "/"
 
-    documents: list[ResolvedDocument] = []
+    files: list[_ResolvedFile] = []
     composition_year: tuple[int, bool] | None | Literal["unset"] = "unset"
     for entry in entries:
         if entry.role == "commentary":
@@ -472,20 +570,19 @@ def _resolve_perseus_work(cts_url: str, *, model: str | None) -> list[ResolvedDo
             _log.warning("skipping %s (%s %s): no publication year could be determined", title, entry.role, entry.urn)
             continue
 
-        documents.append(
-            ResolvedDocument(
-                lang_code=entry.lang,
-                year=-year_val if is_bc else year_val,
-                title=title,
-                author=author,
-                original_author=header_author or "unknown",
-                source="Perseus Digital Library",
-                role=entry.role,  # type: ignore[arg-type]
-                content=content,
-                origin_url=doc_url,
-            )
+        document = ResolvedDocument(
+            lang_code=entry.lang,
+            year=-year_val if is_bc else year_val,
+            title=title,
+            author=author,
+            original_author=header_author or "unknown",
+            source="Perseus Digital Library",
+            role=entry.role,  # type: ignore[arg-type]
+            content=content,
+            origin_url=doc_url,
         )
-    return documents
+        files.append(_ResolvedFile(document=document, first_book=_first_book_number(tei_root)))
+    return _combine_files(files)
 
 
 def discover_perseus_cts_urls(repo: str, *, branch: str = "master") -> list[str]:

@@ -305,7 +305,8 @@ def _write_structured_documents(documents: list[ResolvedDocument], *, raw_dir: P
     on the reasoning that a structured source resolving this far is more
     reliable than the LLM guess that produced whatever's already there.
     Anything that doesn't match an existing slot is added as a new file
-    instead.
+    instead. Two of `documents` landing in the same slot raises instead:
+    `structured_sources` is expected to have combined them already.
     """
     if not documents:
         return []
@@ -323,6 +324,8 @@ def _write_structured_documents(documents: list[ResolvedDocument], *, raw_dir: P
         folder_path = rename_folder_to_match_oldest(folder_path, new_file, raw_dir=raw_dir)
 
         superseded = _find_overwrite_target(folder_path, doc)
+        if superseded is not None and superseded in written:
+            raise ValueError(f"two documents from the same source both resolve to {superseded}")
         target = superseded if superseded is not None else folder_path / filename
         if target.exists() and superseded is None:
             raise FileExistsError(f"refusing to overwrite existing file {target}")

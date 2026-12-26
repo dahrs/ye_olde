@@ -134,7 +134,8 @@ Use a full model name (`claude-sonnet-5`, `claude-opus-5-5`, ...), not a bare al
 or `opus` — the CLI accepts both (`claude -p --model <alias-or-full-name>`), but an alias tracks
 whatever Claude Code currently calls "sonnet," which can silently point at a different model later;
 a full name pins it exactly, the same guarantee `anthropic/claude-sonnet-5` gives the hosted-API
-backend. `complete_via_claude_cli`'s own default (used only if `LITELLM_MODEL` is the bare
+backend. Newer models can require a newer CLI: if every call fails with "does not support this
+model", run `claude update`. `complete_via_claude_cli`'s own default (used only if `LITELLM_MODEL` is the bare
 `claude_code_cli/` prefix with nothing after it) is `claude-sonnet-5` for the same reason.
 
 This is a genuine tradeoff, not a strictly-better option — see `claude_cli_client.py`'s docstring
@@ -299,6 +300,12 @@ Perseus doesn't carry that anywhere in its own metadata, so the configured LLM i
 specifically (the one LLM call this path still makes). Resumable by default, same as
 `acquire_corpus.py`; one work's failure is logged and reported without stopping the rest of the
 batch.
+
+Perseus sometimes publishes several files for the same language of one work, without saying whether
+they are alternate editions or separate parts (Diodorus's Greek is split into Books 1–5, 11–17 and
+18–20). The files' own wording decides: parts are joined in book order into one `data/raw/` file,
+and of several alternates only the most complete one is kept, or the last one listed if they are
+equally complete. `logs/ye_olde.log` records which files were used.
 
 **Acquire source texts (`scripts/acquire_corpus.py`)** — fetches every URL listed in
 `data/sources.yaml` (a Project Gutenberg `.txt` link, a PDF, or an HTML "read online" page),

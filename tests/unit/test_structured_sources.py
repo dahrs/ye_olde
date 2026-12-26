@@ -464,6 +464,71 @@ def test_resolve_structured_documents_skips_composition_lookup_for_edition_in_a_
     assert document.author == "Fr. Klaeber"
 
 
+# --- several files for one slot ----------------------------------------------
+
+
+def _file(name: str, words: range, *, first_book: int | None = None, **overrides: object) -> ss._ResolvedFile:
+    # Letter-only words, so each number yields its own distinct word.
+    content = " ".join("".join(chr(ord("a") + int(digit)) for digit in str(n)) for n in words)
+    fields: dict[str, object] = {
+        "lang_code": "grc",
+        "year": -30,
+        "title": "Historical Library",
+        "author": "Diodorus Siculus",
+        "original_author": "Diodorus Siculus",
+        "source": "Perseus Digital Library",
+        "role": "edition",
+        "content": content,
+        "origin_url": f"https://example.test/{name}.xml",
+        **overrides,
+    }
+    return ss._ResolvedFile(document=ss.ResolvedDocument.model_validate(fields), first_book=first_book)
+
+
+def test_combine_files_joins_separate_parts_in_book_order():
+    middle = _file("grc4", range(1000, 1700), first_book=11)
+    start = _file("grc5", range(2000, 2500), first_book=1)
+    end = _file("grc6", range(3000, 3300), first_book=18)
+    (combined,) = ss._combine_files([middle, start, end])
+    assert combined.content == "\n".join(f.document.content for f in (start, middle, end))
+
+
+def test_combine_files_keeps_listed_order_when_parts_have_no_book_numbers():
+    ezra, nehemiah = _file("eng3", range(1000, 1400)), _file("eng4", range(2000, 2600))
+    (combined,) = ss._combine_files([ezra, nehemiah])
+    assert combined.content == f"{ezra.document.content}\n{nehemiah.document.content}"
+
+
+def test_combine_files_keeps_only_the_last_of_equally_complete_alternates():
+    first, last = _file("lat2", range(1000, 2000)), _file("lat3", range(1005, 2000))
+    (combined,) = ss._combine_files([first, last])
+    assert combined.content == last.document.content
+
+
+def test_combine_files_prefers_a_complete_edition_over_partial_ones():
+    """Livy's real shape: one complete edition listed before two partial ones."""
+    complete = _file("lat2", range(1000, 4000))
+    books_1_to_30, books_31_to_45 = _file("lat3", range(1000, 2800)), _file("lat5", range(2900, 4000))
+    (combined,) = ss._combine_files([complete, books_1_to_30, books_31_to_45])
+    assert combined.content == complete.document.content
+
+
+def test_combine_files_leaves_different_translators_separate():
+    burton = _file("eng1", range(1000, 1500), role="translation", lang_code="eng", year=1894, author="Burton")
+    smithers = _file("eng2", range(2000, 2500), role="translation", lang_code="eng", year=1894, author="Smithers")
+    assert ss._combine_files([burton, smithers]) == [burton.document, smithers.document]
+
+
+def test_phrases_ignores_accents_case_and_latin_letter_variants():
+    assert ss._phrases("Μῆνιν ἄειδε θεὰ Juvenis") == ss._phrases("μηνιν αειδε θεα iuuenis")
+
+
+def test_first_book_number_reads_the_first_numbered_book():
+    xml = b'<text><div type="textpart" subtype="book" n="pr"/><div subtype="book" n="11"/><div subtype="book" n="12"/></text>'
+    assert ss._first_book_number(ss._parse_xml(xml)) == 11
+    assert ss._first_book_number(ss._parse_xml(b'<text><div subtype="chapter" n="1"/></text>')) is None
+
+
 # --- discovery ----------------------------------------------------------------
 
 

@@ -244,6 +244,14 @@ def test_write_structured_documents_overwrites_same_language_edition(tmp_path):
     assert not (existing / "lat-523-De_Consolatione_Philosophiae-Boethius-Archive_org.txt").exists()
 
 
+def test_write_structured_documents_raises_rather_than_overwriting_its_own_output(tmp_path):
+    first, second = _doc(content="books 1-5"), _doc(content="books 11-17")
+    with pytest.raises(ValueError, match="both resolve to"):
+        acquire._write_structured_documents([first, second], raw_dir=tmp_path)
+    (written,) = tmp_path.rglob("*.txt")
+    assert written.read_text() == "books 1-5"
+
+
 def test_load_sources_parses_yaml(tmp_path):
     sources_path = tmp_path / "sources.yaml"
     sources_path.write_text(
