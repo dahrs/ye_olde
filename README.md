@@ -27,6 +27,8 @@ for a real, reproducible gap it surfaced: `fallback.resolve` can end up preferri
 `/lookup` match that happens to carry a word-alignment span over an *exact* match that doesn't,
 because a result with no `highlighted_span` is skipped outright regardless of how confident the
 exact match itself was.
+Since 2026-12-26, `resolve` ranks exact spellings first and rejects a fuzzy match whose lemma is
+known and differs from the query's; an exact match with no span still can't supply a form.
 
 **Sir Gawayne's pair count dropped from the original 704 to 557** — not a regression introduced by
 indexing, but something that had already happened in the committed `data/processed/` bitext file

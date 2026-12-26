@@ -10,6 +10,9 @@ local machine state rather than the code under test.
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -41,12 +44,23 @@ def test_settings_embedding_model_default_matches_ye_oldes_own_default(monkeypat
     # similarity scores against shards built with the other default. This
     # test is the one place that's allowed to cross the two services' own
     # "never depend on each other" boundary, purely to check the two
-    # hardcoded literals haven't drifted apart.
-    from ye_olde.config import Settings as YeOldeSettings
+    # hardcoded literals haven't drifted apart. It reads ye_olde's default
+    # out of its source file rather than importing it: search_api's own CI
+    # environment doesn't install ye_olde (an import here failed there on
+    # every run from at least 2026-12-25 until 2026-12-26).
+    ye_olde_config = Path(__file__).resolve().parents[2] / "src" / "ye_olde" / "config.py"
+    ye_olde_default = next(
+        node.value.value
+        for node in ast.walk(ast.parse(ye_olde_config.read_text(encoding="utf-8")))
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "embedding_model"
+        and isinstance(node.value, ast.Constant)
+    )
 
     settings = _clean_settings(monkeypatch)
 
-    assert settings.embedding_model == YeOldeSettings(_env_file=None).embedding_model
+    assert settings.embedding_model == ye_olde_default
 
 
 def test_settings_reads_values_from_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
