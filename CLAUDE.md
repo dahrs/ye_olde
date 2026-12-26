@@ -29,6 +29,18 @@ back**: `rsync -a /media/dahrs/My_passport/ye_olde-venv/ /home/dahrs/ye_olde/.ve
 the project looks finished/stable, proactively flag this note to the user rather than assuming
 someone else will.
 
+**Same situation, second venv, added 2026-12-25**: `search_api/.venv` is also a symlink, to
+`/media/dahrs/My_passport/ye_olde-search_api-venv` — set up for the first time on 2026-12-25 (it
+hadn't existed before; `search_api` had only ever been run via Cloud Run's own build, never
+locally on this machine) because its deps (`sentence-transformers`, `faiss-cpu`, and `torch`
+pulled in transitively) were estimated at ~1.5-2.5GB against only 3.7GB free on `/` at the time.
+It uses the CPU-only `torch` wheel, which PyTorch's CPU index does now publish for aarch64/Python
+3.13 (contrary to the note above; the root `.venv` could probably switch too). Same
+dependency on the drive staying mounted, same move-back-before-disconnecting obligation: `rsync -a
+/media/dahrs/My_passport/ye_olde-search_api-venv/ /home/dahrs/ye_olde/search_api/.venv_local/ &&
+rm /home/dahrs/ye_olde/search_api/.venv && mv /home/dahrs/ye_olde/search_api/.venv_local
+/home/dahrs/ye_olde/search_api/.venv` (check `df -h /` has room first).
+
 ## Typing
 
 Every function/method signature (parameters and return type) and every class

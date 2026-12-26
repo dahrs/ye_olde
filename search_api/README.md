@@ -48,10 +48,15 @@ file, without affecting other shards.
 
 ```
 python -m venv .venv && source .venv/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch   # first: otherwise pip pulls large CUDA libraries
 pip install -r requirements.txt
 cp .env.example .env   # fill in HF_TOKEN (HF_DATASET_REPO_ID already defaults to the real repo)
 uvicorn app.main:app --reload --port 8000
 ```
+
+On the reference Pi 5, `.venv` here is a symlink to an external drive, same reasoning and same
+temporary-until-the-project-is-done caveat as the root project's own `.venv` — see `CLAUDE.md`'s
+"Running the checks locally" section for both.
 
 ## Building the index (before there's anything to serve)
 
