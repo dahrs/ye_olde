@@ -14,8 +14,9 @@ boundary and is responsible for catching/logging.
 **What's real today vs. what's an honest limitation**, so a caller isn't
 surprised: only `fallback`'s native rung has real data behind it (see that
 module's docstring) — a content word with no strong attested match gets
-`"anachronism-passthrough"`, not a genuine loan/constructed-compound
-resolution. Only content-word tokens (`classify.TokenTag.upos` in
+`"anachronism-passthrough"` (between stages of one language) or
+`"unattested"` (between different languages, translated freely by
+`generation`), not a genuine loan/constructed-compound resolution. Only content-word tokens (`classify.TokenTag.upos` in
 `NOUN`/`PROPN`/`VERB`/`ADJ`/`ADV`) go through `fallback` at all — function
 words are left for `generation` to render using its own grammatical
 competence for the target period, the same "prefer content words over
@@ -48,7 +49,7 @@ _CONTENT_UPOS = {"NOUN", "PROPN", "VERB", "ADJ", "ADV"}
 
 class Annotation(BaseModel):
     span: str
-    status: Literal["attested", "loan", "constructed", "anachronism-passthrough", "name-passthrough"]
+    status: Literal["attested", "loan", "constructed", "anachronism-passthrough", "unattested", "name-passthrough"]
     note: str
 
 

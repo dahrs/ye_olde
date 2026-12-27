@@ -427,3 +427,67 @@ def test_lookup_takes_the_span_from_the_closest_matching_token(monkeypatch) -> N
         0,
         "puella",
     )
+
+
+_LEMMA_ROWS = [
+    {
+        "pair_id": "p1",
+        "source": {"lang_code": "lat", "year": 2},
+        "target": {"lang_code": "eng", "year": 1855},
+        "source_text": "Discite puellae",
+        "target_text": "learn ye fair",
+        "source_tokens": ["Discite", "puellae"],
+        "target_tokens": ["learn", "ye", "fair"],
+        "citation": None,
+        "sentence_confidence": 0.8,
+        "alignment_links": [
+            {"source_idx": [0], "target_idx": [0], "source_lemma": "disco"},
+            {"source_idx": [1], "target_idx": [2], "source_lemma": "puella"},
+        ],
+    }
+]
+
+
+def test_lookup_lemma_param_finds_an_inflection_the_spelling_match_misses(monkeypatch) -> None:
+    _patch_shards(monkeypatch, _LEMMA_ROWS)
+    params = {"text": "disco", "lang": "lat", "year": 2, "target_lang": "eng", "target_year": 1855}
+
+    without_lemma = client.get("/lookup", params=params).json()["results"]
+    with_lemma = client.get("/lookup", params={**params, "lemma": "disco"}).json()
+
+    assert without_lemma == []
+    assert with_lemma["query"]["lemma"] == "disco"
+    hit = with_lemma["results"][0]
+    assert hit["highlighted_span"] == {"token_idx": [0], "surface": "learn"}
+    assert (hit["matched_surface"], hit["matched_lemma"], hit["edit_distance"]) == ("Discite", "disco", 3)
+
+
+def test_lookup_lemma_match_supplies_the_span_ahead_of_a_closer_near_spelling(monkeypatch) -> None:
+    # "puella" is 1 edit from "puellae" either way; querying "puellas" with
+    # lemma "puella" must take the span from the same-lemma token.
+    rows = [
+        {
+            **_LEMMA_ROWS[0],
+            "source_tokens": ["puellas", "puellae"],
+            "alignment_links": [
+                {"source_idx": [0], "target_idx": [1], "source_lemma": "puellus"},
+                {"source_idx": [1], "target_idx": [2], "source_lemma": "puella"},
+            ],
+        }
+    ]
+    _patch_shards(monkeypatch, rows)
+
+    hit = client.get(
+        "/lookup",
+        params={
+            "text": "puella",
+            "lang": "lat",
+            "year": 2,
+            "target_lang": "eng",
+            "target_year": 1855,
+            "lemma": "puella",
+        },
+    ).json()["results"][0]
+
+    assert hit["highlighted_span"]["surface"] == "fair"
+    assert hit["matched_lemma"] == "puella"

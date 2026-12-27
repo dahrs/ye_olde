@@ -82,7 +82,7 @@ def test_resolve_falls_back_to_source_term_when_no_hits_at_all(monkeypatch):
 def test_resolve_passes_through_both_language_year_pairs(monkeypatch):
     captured = {}
 
-    def fake_lookup(text, lang, year, target_lang, target_year):
+    def fake_lookup(text, lang, year, target_lang, target_year, *, lemma=None):
         captured.update(text=text, lang=lang, year=year, target_lang=target_lang, target_year=target_year)
         return []
 
@@ -116,7 +116,7 @@ def test_resolve_rejects_a_near_spelling_of_a_different_lemma(monkeypatch):
     hits = [_hit("honey", 0.95, matched_surface="mella", edit_distance=2, matched_lemma="mel")]
     monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
     result = fallback.resolve("puella", "lat", 2, "eng", 1855, lemma="puella")
-    assert result.status == "anachronism-passthrough"
+    assert result.status == "unattested"
 
 
 def test_resolve_accepts_another_inflection_of_the_same_lemma(monkeypatch):
@@ -157,3 +157,17 @@ def test_resolve_keeps_accepting_fuzzy_spelling_variants_when_no_lemma_is_known(
     monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
     result = fallback.resolve("that", "eng", 2000, "enm", 1400)
     assert result.form == "that"
+
+
+def test_resolve_marks_an_unfound_word_unattested_between_different_languages(monkeypatch):
+    # Keeping the source word made lat->eng output macaronic (smoke test, 2026-12-26).
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: [])
+    result = fallback.resolve("tutela", "lat", 2, "eng", 1855, lemma="tutela")
+    assert result.status == "unattested"
+    assert result.form == "tutela"
+
+
+def test_resolve_keeps_the_passthrough_between_stages_of_the_same_language(monkeypatch):
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: [])
+    result = fallback.resolve("bearn", "ang", 975, "eng", 2021)
+    assert result.status == "anachronism-passthrough"

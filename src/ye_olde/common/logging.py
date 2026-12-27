@@ -17,9 +17,12 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import os
 from pathlib import Path
 
-_LOG_DIR = Path("logs")
+# `YE_OLDE_LOG_DIR` overrides the directory; the test suites' conftest.py points it at a
+# throwaway directory so fake warnings from tests never land in the real log.
+_LOG_DIR = Path(os.environ.get("YE_OLDE_LOG_DIR", "logs"))
 _LOG_FILE = _LOG_DIR / "ye_olde.log"
 _ROOT_LOGGER_NAME = "ye_olde"
 _configured = False

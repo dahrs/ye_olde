@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import os
 from pathlib import Path
 
-_LOG_DIR = Path("logs")
+# `SEARCH_API_LOG_DIR` overrides the directory; the test suites' conftest.py points it at a
+# throwaway directory so fake warnings from tests never land in the real log.
+_LOG_DIR = Path(os.environ.get("SEARCH_API_LOG_DIR", "logs"))
 _LOG_FILE = _LOG_DIR / "search_api.log"
 _ROOT_LOGGER_NAME = "search_api"
 _configured = False

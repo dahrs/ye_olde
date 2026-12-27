@@ -101,6 +101,10 @@ class LookupQuery(BaseModel):
     # untagged ones and untagged ones ahead of actively-disagreeing ones.
     upos: str | None = None
     ner: str | None = None
+    # Echo of the caller's lemma for `text`, when it sent one: a token whose
+    # alignment link carries this lemma matches however differently it's
+    # spelled (`disco` finds `Discite`).
+    lemma: str | None = None
 
 
 class LookupTarget(BaseModel):

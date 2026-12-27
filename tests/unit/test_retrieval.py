@@ -185,3 +185,19 @@ def test_lookup_leaves_match_fields_none_for_an_older_search_api(monkeypatch):
 
     result = retrieval.lookup("gladly", "enm", 1400, "eng", 1999)[0]
     assert (result.matched_surface, result.edit_distance, result.matched_lemma) == (None, None, None)
+
+
+def test_lookup_sends_the_lemma_only_when_given(monkeypatch):
+    monkeypatch.setattr(retrieval, "get_settings", lambda: Settings(search_api_url="http://localhost:8000"))
+    sent = []
+
+    def fake_get(url, params, timeout):
+        sent.append(params)
+        return _FakeResponse({"results": []})
+
+    monkeypatch.setattr(retrieval.httpx, "get", fake_get)
+    retrieval.lookup("Discite", "lat", 2, "eng", 1855, lemma="disco")
+    retrieval.lookup("Discite", "lat", 2, "eng", 1855)
+
+    assert sent[0]["lemma"] == "disco"
+    assert "lemma" not in sent[1]

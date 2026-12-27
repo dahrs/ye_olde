@@ -40,11 +40,17 @@ server-side first (§9, a genuine follow-up, not solved here) — a real,
 temporarily-lost capability, not silently dropped: flagged here and in the
 spec doc rather than left for someone to notice was missing.
 
-`resolve`'s only two statuses now: `"attested"` (a real word-level match
-cleared the confidence threshold) or `"anachronism-passthrough"` (nothing
-usable found at all — the untranslated source term, spec §2's SENSE
-branch). This pipeline still can't distinguish "genuinely anachronistic"
-from "not yet in our corpus" — an honest limitation, not a bug.
+`resolve`'s statuses: `"attested"` (a real word-level match cleared the
+confidence threshold), or, when nothing usable was found, one of two:
+`"anachronism-passthrough"` between two stages of the same language (the
+source term is kept as-is, spec §2's SENSE branch), or `"unattested"`
+between two different languages (`lat`→`eng`), where keeping the source
+term produced macaronic output (smoke test, 2026-12-26), so
+`generation.generate` translates it freely instead. `"unattested"` is a
+stopgap for the end-to-end test phase: the intended final model
+translates through sub-word/n-gram units instead (see the plan doc). This
+pipeline still can't distinguish "genuinely anachronistic" from "not yet
+in our corpus" — an honest limitation, not a bug.
 
 The constructed-compound rung stays entirely unimplemented per spec §9's
 own flag: no concrete method was ever settled on (see
@@ -70,6 +76,15 @@ from .. import retrieval
 # this module inherits rather than re-solves.
 _NATIVE_MATCH_THRESHOLD = 0.75
 
+# ISO codes that are historical stages of one language, so that a lookup
+# between them is diachronic, not translation between languages. Extend
+# this when another language gains more than one stage code.
+_LANGUAGE_OF_STAGE = {"ang": "eng", "enm": "eng", "eng": "eng"}
+
+
+def _same_language(lang_a: str, lang_b: str) -> bool:
+    return _LANGUAGE_OF_STAGE.get(lang_a, lang_a) == _LANGUAGE_OF_STAGE.get(lang_b, lang_b)
+
 
 class FallbackResult(BaseModel):
     """A fallback-chain resolution — a public function's return value, so a
@@ -78,7 +93,7 @@ class FallbackResult(BaseModel):
     two rungs raise instead of ever producing a result.
     """
 
-    status: Literal["attested", "anachronism-passthrough"]
+    status: Literal["attested", "anachronism-passthrough", "unattested"]
     form: str
     note: str
 
@@ -147,14 +162,15 @@ def resolve(
 
     `term` should be the surface form as it appears in the sentence: the
     index holds inflected forms, so a lemma like `disco` finds nothing
-    where the corpus has `Discite`. `lemma`, when known, is used twice:
-    to rank hits (exact spelling first, then any form of the same lemma,
-    see `_match_rank`) and, if the surface form finds nothing usable, as a
-    second query.
+    where the corpus has `Discite`. `lemma`, when known, is used three ways:
+    sent to `/lookup` so the server also matches other inflections by
+    lemma, to rank hits (exact spelling first, then any form of the same
+    lemma, see `_match_rank`) and, if the surface form finds nothing
+    usable, as a second query.
     """
-    best = _best_attested(retrieval.lookup(term, lang_a, year_a, lang_b, year_b), lemma)
+    best = _best_attested(retrieval.lookup(term, lang_a, year_a, lang_b, year_b, lemma=lemma), lemma)
     if best is None and lemma is not None and lemma.casefold() != term.casefold():
-        best = _best_attested(retrieval.lookup(lemma, lang_a, year_a, lang_b, year_b), lemma)
+        best = _best_attested(retrieval.lookup(lemma, lang_a, year_a, lang_b, year_b, lemma=lemma), lemma)
     if best is not None:
         hit, span = best
         return FallbackResult(
@@ -163,6 +179,15 @@ def resolve(
             note=f"attested via {hit.citation or 'corpus'} lookup (confidence {hit.confidence:.2f})",
         )
 
+    if not _same_language(lang_a, lang_b):
+        return FallbackResult(
+            status="unattested",
+            form=term,
+            note=(
+                f"no attested {lang_b} form found for {lang_a!r} {year_a} term {term!r} in the indexed "
+                "corpus — translated freely by the generation step, not grounded in the corpus."
+            ),
+        )
     return FallbackResult(
         status="anachronism-passthrough",
         form=term,

@@ -29,6 +29,12 @@ because a result with no `highlighted_span` is skipped outright regardless of ho
 exact match itself was.
 Since 2026-12-26, `resolve` ranks exact spellings first and rejects a fuzzy match whose lemma is
 known and differs from the query's; an exact match with no span still can't supply a form.
+Between two different languages (`lat`→`eng`), a word with no attestation is marked `unattested`
+and translated freely by the generation step instead of being left in the source language: a
+stopgap while the pipeline is tested end to end (see the plan doc's §9 retest entry).
+
+Tests write logs to a throwaway directory (`tests/conftest.py` sets `YE_OLDE_LOG_DIR`;
+`search_api` uses `SEARCH_API_LOG_DIR`), so `logs/` only holds real runs.
 
 **Sir Gawayne's pair count dropped from the original 704 to 557** — not a regression introduced by
 indexing, but something that had already happened in the committed `data/processed/` bitext file

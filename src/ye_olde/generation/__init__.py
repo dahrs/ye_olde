@@ -51,7 +51,7 @@ class GroundedForm(BaseModel):
 
     span: str
     form: str
-    status: Literal["attested", "anachronism-passthrough", "name-passthrough"]
+    status: Literal["attested", "anachronism-passthrough", "unattested", "name-passthrough"]
     # Per-token provenance (e.g. fallback.FallbackResult.note) -- carried
     # through to the final Translation.annotations rather than discarded,
     # so a caller can see *why* a span got this status/form. Not sent to

@@ -81,16 +81,19 @@ def lookup(
     target_year: int,
     upos: str | None = None,
     ner: str | None = None,
+    lemma: str | None = None,
 ) -> LookupResponse:
     """`upos`/`ner`, when given (spec §3d/§9 — typically the caller's own
     `ye_olde.classify.classify` tag for `text`), rank a result whose
     matched token carries the same tag ahead of an untagged or
     disagreeing one; see `loader.lookup_passages`/`loader._tag_preference_rank`.
     They never filter — most indexed tokens have no tag to compare at all.
+    `lemma`, when given, adds matches: any token whose alignment link carries
+    that lemma, however it's spelled (`disco` finds `Discite`).
     """
-    results = loader.lookup_passages(text, lang, target_lang, upos=upos, ner=ner)
+    results = loader.lookup_passages(text, lang, target_lang, upos=upos, ner=ner, lemma=lemma or None)
     return LookupResponse(
-        query=LookupQuery(text=text, lang=lang, year=year, upos=upos, ner=ner),
+        query=LookupQuery(text=text, lang=lang, year=year, upos=upos, ner=ner, lemma=lemma or None),
         target=LookupTarget(lang=target_lang, year=target_year),
         results=results,
     )

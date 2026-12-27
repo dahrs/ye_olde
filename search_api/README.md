@@ -15,11 +15,13 @@ mid-2026, see spec §10).
 - `GET /health`
 - `GET /attest?lemma=&lang=&year=&window=` — exact/relational lookup (spec §3a) for the
   loanword/anachronism fallback chain (spec §2).
-- `GET /lookup?text=&lang=&year=&target_lang=&target_year=` — Linguee-style aligned example
+- `GET /lookup?text=&lang=&year=&target_lang=&target_year=&lemma=` — Linguee-style aligned example
   lookup (spec §3c): attested sentences at the target period with the corresponding span
   highlighted. Matches spelling variants too (character trigrams plus edit distance); each result
   says which token matched (`matched_surface`), how far its spelling is from `text`
   (`edit_distance`, 0 = exact) and, when it has an alignment link, that token's `matched_lemma`.
+  The optional `lemma` also matches any token whose alignment link carries that lemma, however it's
+  spelled (`lemma=disco` finds `Discite`).
 - `GET /search?text=&lang=&year=&window=&top_k=` — semantic passage search: ranks indexed
   passages by embedding similarity to `text` (not exact match), across every language pair that
   has `lang` on either side, optionally restricted to within `window` years of `year`. Each

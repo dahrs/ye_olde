@@ -571,7 +571,13 @@ def _tag_preference_rank(result: LookupResult, *, upos: str | None, ner: str | N
 
 
 def lookup_passages(
-    text: str, lang: str, target_lang: str, *, upos: str | None = None, ner: str | None = None
+    text: str,
+    lang: str,
+    target_lang: str,
+    *,
+    upos: str | None = None,
+    ner: str | None = None,
+    lemma: str | None = None,
 ) -> list[LookupResult]:
     """Linguee-style aligned lookup (spec §3c): given a word/phrase in
     `lang`, find attested sentences in `target_lang` with the corresponding
@@ -593,7 +599,13 @@ def lookup_passages(
     (spec §9's UD-tag wiring is additive, never a filter here) — only their
     order, via `_tag_preference_rank`, and `None` leaves today's iteration
     order untouched exactly as before this parameter existed.
+
+    `lemma`, when given, adds candidates the spelling match can't reach: any
+    query-side token whose alignment link carries that lemma (`disco` finds
+    `Discite`, edit distance 3). Their `edit_distance` is still the real
+    spelling distance, so a client can tell them from an exact match.
     """
+    lemma_key = lemma.casefold() if lemma else None
     query_trigrams = lexical.char_trigrams(text)
     results: list[LookupResult] = []
 
@@ -645,9 +657,18 @@ def lookup_passages(
             if dice >= lexical.lookup_ngram_threshold(pair_length):
                 candidates_by_row.setdefault(row_idx, set()).add(token_idx)
 
-        for row_idx, token_candidates in candidates_by_row.items():
+        lemma_idx_by_row: dict[int, set[int]] = {}
+        if lemma_key is not None:
+            for row_idx, row in enumerate(rows):
+                for link in row.get("alignment_links") or []:
+                    if str(link.get(f"{query_prefix}_lemma") or "").casefold() == lemma_key:
+                        lemma_idx_by_row.setdefault(row_idx, set()).update(link[link_query_key])
+
+        for row_idx in sorted(set(candidates_by_row) | set(lemma_idx_by_row)):
             if row_idx >= len(rows):
                 continue
+            token_candidates = candidates_by_row.get(row_idx, set())
+            lemma_idx = lemma_idx_by_row.get(row_idx, set())
             row = rows[row_idx]
             query_tokens = row.get(query_tokens_key) or []
             # Refinement: n-gram alone can be fooled by transpositions and
@@ -664,13 +685,20 @@ def lookup_passages(
                 distance = lexical.levenshtein(text, query_tokens[idx])
                 if distance <= lexical.lookup_max_edit_distance(len(text) + len(query_tokens[idx])):
                     distances[idx] = distance
+            for idx in lemma_idx:
+                if idx < len(query_tokens):
+                    distances[idx] = lexical.levenshtein(text, query_tokens[idx])
             if not distances:
                 continue
 
-            # Closest token first, so an exact match's own link (if it has
-            # one) supplies the span ahead of a fuzzier token's elsewhere
+            # Exact spelling first, then same-lemma tokens, then the closest
+            # near-spelling, so the best-matching token's own link (if it
+            # has one) supplies the span ahead of a weaker match's elsewhere
             # in the same sentence.
-            match_order = sorted(distances, key=lambda idx: (distances[idx], idx))
+            match_order = sorted(
+                distances,
+                key=lambda idx: (0 if distances[idx] == 0 else 1 if idx in lemma_idx else 2, distances[idx], idx),
+            )
             best_idx = match_order[0]
             other_tokens = row.get(other_tokens_key) or []
             links = row.get("alignment_links") or []

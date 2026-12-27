@@ -95,7 +95,7 @@ def test_lookup_echoes_query_and_target(monkeypatch) -> None:
     )
 
     body = response.json()
-    assert body["query"] == {"text": "light", "lang": "eng", "year": 2026, "upos": "NOUN", "ner": None}
+    assert body["query"] == {"text": "light", "lang": "eng", "year": 2026, "upos": "NOUN", "ner": None, "lemma": None}
     assert body["target"] == {"lang": "enm", "year": 1382}
 
 

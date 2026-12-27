@@ -88,7 +88,9 @@ class LookupHit(BaseModel):
     matched_lemma: str | None = None
 
 
-def lookup(text: str, lang: str, year: int, target_lang: str, target_year: int) -> list[LookupHit]:
+def lookup(
+    text: str, lang: str, year: int, target_lang: str, target_year: int, *, lemma: str | None = None
+) -> list[LookupHit]:
     """Linguee-style aligned-example lookup against the Search API (spec
     §10's `/lookup`) — given `text` at `(lang, year)`, returns attested
     pairs whose target side is `(target_lang, target_year)`, each carrying
@@ -100,14 +102,26 @@ def lookup(text: str, lang: str, year: int, target_lang: str, target_year: int) 
     still sent (the response echoes them) but aren't a real filter yet;
     this is a known, existing limitation of `/lookup` itself, not
     something this client works around.
+
+    `lemma`, when given, is sent too: the server then also matches tokens
+    whose alignment link carries that lemma, however they're spelled.
     """
     settings = get_settings()
     if not settings.search_api_url:
         raise ValueError("SEARCH_API_URL is not set — see .env.example")
 
+    params: dict[str, str | int] = {
+        "text": text,
+        "lang": lang,
+        "year": year,
+        "target_lang": target_lang,
+        "target_year": target_year,
+    }
+    if lemma:
+        params["lemma"] = lemma
     response = httpx.get(
         f"{settings.search_api_url}/lookup",
-        params={"text": text, "lang": lang, "year": year, "target_lang": target_lang, "target_year": target_year},
+        params=params,
         timeout=settings.search_api_timeout_seconds,
     )
     response.raise_for_status()
