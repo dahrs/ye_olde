@@ -47,8 +47,8 @@ source term is kept as-is, spec §2's SENSE branch), or `"unattested"`
 between two different languages (`lat`→`eng`), where keeping the source
 term produced macaronic output (smoke test, 2026-12-26), so
 `generation.generate` translates it freely instead. `"unattested"` is a
-stopgap for the end-to-end test phase: the intended final model
-translates through sub-word/n-gram units instead (see the plan doc). This
+stopgap for the end-to-end test phase, until a fine-tuned translation
+model takes over the generation step (plan doc §14). This
 pipeline still can't distinguish "genuinely anachronistic" from "not yet
 in our corpus" — an honest limitation, not a bug.
 

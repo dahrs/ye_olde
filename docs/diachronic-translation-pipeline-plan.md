@@ -191,7 +191,7 @@ Every `annotation[]` entry (§3c) follows Universal Dependencies' own CoNLL-U co
 - **`feats`**: UD's morphological feature inventory (`Case`, `Gender`, `Number`, `Tense`, `Mood`, ...) — combinatorial rather than a short flat list, so the prompt lists the attribute names to choose from and their valid values, not free text.
 - **`ner`**: not a UD concept — adopt the CoNLL-2003 tag set (`PER, LOC, ORG, MISC, O`) rather than invent one, same "use an existing standard" reasoning as everywhere else in this section.
 
-## 4. Components & methods (no training required anywhere)
+## 4. Components & methods (no training required anywhere — superseded for the translation step, see §14)
 
 | Component | Method | Notes |
 |---|---|---|
@@ -287,7 +287,7 @@ Steps 1-5 below are the *original* v1 (English-only) sequence — kept as-is for
   4. **`LITELLM_MODEL=claude_code_cli/claude-opus-5-5` failed on Claude Code 2.1.278** (needs 2.1.280+; run `claude update`). The test used `claude_code_cli/claude-sonnet-5` instead.
   5. **`/search` is untested for `lat`**: local requests timed out while the embedding model was still loading from the external drive, with about 1-2GB of RAM free.
 - **Retest after the fixes (2026-12-26, same 86 pairs, local `search_api`)**: no more wrong-word translations (`facies` → "a face", `Discite` → "learn"), and a live 12-unit `llm_judge` run got 24/24 replies in the keyed format with no repairs. But `translate()` on 5 *Medicamina* sentences left 15 of 29 content words in Latin ("A face **conciliante** is ever **placet** to the **Ingenio**"). Three causes, and what was decided:
-  1. **Keeping the source term is wrong between different languages.** Decided: a word with no attestation between two different languages now gets status `"unattested"`, and `generation.generate` translates it freely (`fallback._same_language`; `ang`/`enm`/`eng` count as stages of one language and keep `"anachronism-passthrough"`). This is a **stopgap for the testing phase**: the intended final model translates through sub-word/n-gram units, the way early neural MT did, rather than whole attested words.
+  1. **Keeping the source term is wrong between different languages.** Decided: a word with no attestation between two different languages now gets status `"unattested"`, and `generation.generate` translates it freely (`fallback._same_language`; `ang`/`enm`/`eng` count as stages of one language and keep `"anachronism-passthrough"`). This is a **stopgap for the testing phase**, until a trained translation model replaces it (first considered: sub-word/n-gram units like early neural MT; superseded on 2026-12-28 by fine-tuning a pretrained model, see §14).
   2. **The lemma only ranked matches, it couldn't find them** (`disco` missed `Discite`). Fixed: `/lookup` takes an optional `lemma` and also matches any token whose alignment link carries it; `retrieval.lookup`/`fallback.resolve` send it.
   3. **Coverage is tiny** (86 pairs). Decided: **don't grow coverage yet.** The current priority is to check that the whole pipeline runs in sequence end to end, even with poor translations, using a deliberately artificial test setup. Coverage comes later, with a more complete restart of the corpus build. The Perseus batch stays paused until then.
   - **Result with 1 and 2 in place** (same 5 sentences, local `search_api`): every sentence came out fully in English, e.g. *Ingenio facies conciliante placet.* → "A face of united and gracious aspect never fails to please the mind." 17 of 29 content words were attested and 12 translated freely as `"unattested"`. Words with an exact match but no word-alignment link (`cura`, `commendet`) still can't supply a corpus form.
@@ -454,3 +454,42 @@ Shared plumbing across all three (`search_api/app/loader.py`): every shard looku
 - **The indexing job itself (`ye_olde.ingest.index`, run via `scripts/build_index.py`) is written and tested** — a unit suite (`tests/unit/test_index.py`, 9 tests, `embed_units` monkeypatched so it runs with no model download) covers the Parquet/FAISS/n-gram/BM25 shard-writing logic directly. **Now also run for real against every aligned work, not just Sir Gawayne** (2026-11-06): `build_index_for_processed_root` groups bitext records by language-code pair, not by individual work, so *Beowulf*'s two translations and *The Old English Physiologus*'s two both landed in one merged `ang_eng` shard, and their four `eng`↔`eng` modernization pairs in one merged `eng_eng` shard (§13e above has the exact row counts) — pushed to the HF Dataset repo (`push_index_to_hf.py`, §13d) and confirmed live in production via a real cold start (a plain request after the service had scaled to zero; no manual redeploy needed).
 
 **Why Sir Gawayne's indexed pair count is 557, not the original 704**: this wasn't caused by today's indexing run — the committed `data/processed/.../enm-1400_eng-1999.bitext.jsonl` had already been at 557 pairs since commit `b54e32a`, and production had simply never been re-pushed since the original build to notice. The full lineage, from `eval/reports/enm-1400-.../*.md`: run1 (704 pairs, Claude API — this is the "704" figure the rest of this doc's historical calibration notes, e.g. §10's `/lookup` threshold derivation, still correctly refer to as what was measured *at that time*) → run2 (752, Claude API) → run3 (877, Claude CLI) → run4 (557, Gemini) — the committed, now-indexed-and-pushed file is run4's output. Today's push therefore also brought Sir Gawayne's *own* served data back in sync with what was actually committed, not just added the two new pairs — worth knowing if `/lookup`/`/search` results against `enm`/`eng` look different from an earlier session's expectations.
+
+## 14. Trained translation model (decided 2026-12-28)
+
+**Decision.** The goal is the best translation quality possible, not a model built from scratch. Cloud GPUs are acceptable for training; this Pi 5 (16GB RAM, no GPU) only has to run inference and data preparation. Fine-tuning a pretrained multilingual model is therefore the main candidate, ahead of the sub-word/n-gram model from scratch first considered (§9, 2026-12-26 retest entry). This supersedes §4's "no training required anywhere" for the translation step only; retrieval, alignment and tagging stay as §4 describes.
+
+**Why not a model from scratch.** A sub-word neural model trained from scratch needs roughly 100k+ sentence pairs to be decent; a pretrained model fine-tuned on 10k-100k pairs usually does better at the same data size, because it already knows the languages. Phrase-based statistical MT (phrase table plus an n-gram language model per target period) is the strongest option that would train on this Pi's CPU, and stays a fallback baseline if cloud training turns out impractical.
+
+**Candidates, to be compared by measured result (best wins; on a tie, the cheapest):**
+
+| Candidate | Why | Caveat |
+|---|---|---|
+| mT5 (base/large) fine-tuned | multilingual seq2seq; its pretraining data includes Latin | its Greek is modern Greek, so Ancient Greek coverage is weak |
+| ByT5 fine-tuned | byte-level, so no vocabulary gaps for polytonic Greek or historical spellings (`þ`, `ſ`, variant orthography) | slower than mT5 at the same size |
+| An open 7-8B LLM fine-tuned with LoRA | likely strongest of the fine-tunable options | needs a bigger GPU; translating on the Pi is slow or impractical |
+| The current pipeline (retrieval + Claude, §2) | no training; a frontier LLM is likely strong on Latin/Greek already | costs per call, needs network; not a trained model |
+
+The current pipeline is a competitor, not only a baseline: if it measures best, "best result possible" means keeping it. Check model availability and licences when choosing; this list reflects what was known on 2026-12-28.
+
+**Diachrony.** The model is conditioned on both ends: input `<lat> <-50> ... → <eng> <1855>` style tags (language and year of source and target), so one model covers every pair and period. Source years in training come from the corpus filenames (`<lang>-<year>-...`).
+
+**Data plan (reaching ~100k+ pairs without LLM-judged alignment).** LLM-judged alignment (`--mode llm_judge`) costs about $10 per small work (2026-12-27 re-alignments), far too much at this scale, so it is kept for spot checks:
+1. **Bible, verse-aligned for free**: Vulgate (Latin), Greek New Testament and Septuagint, against dated English versions (Wycliffe 1380s, Tyndale 1520s-30s, King James 1611, later revisions, modern). About 30k verses per version; the same text across ~600 years of English is the best diachronic data available. Use public-domain editions only.
+2. **Perseus citation sections**: original and translation share TEI citation numbers (`n` attributes), which `ingest.structured_sources` currently discards when it extracts plain text. Keeping them pairs passages with no LLM (some works already match paragraph for paragraph: *Hiero* 152 = 152). Sentence-align inside each section with a cheap method (length/dictionary, e.g. Hunalign, or embeddings). Perseus as downloaded holds an estimated ~150k Latin and ~300k Greek sentences that have an English translation (rough estimate from file sizes, 2026-12-28).
+3. **Existing datasets**, checked before use: `grosenthal/latin_english_parallel` (~101k Latin-English pairs from Loeb and the Vulgate; its English was modernized with GPT-3.5, so its English year is unknown and it suits only modern-English targets); `sol-r/ancient-aligned` (~27k Greek-English pairs, Perseus and King James Bible; unverified quality).
+4. Current aligned data (2026-12-27): 1,875 `eng_eng`, 1,164 `ang_eng`, 811 `grc_eng`, 557 `enm_eng`, 86 `lat_eng` pairs.
+
+**What a GPU does and doesn't speed up (2026-12-28).** Today's pair building calls an LLM at almost every step: metadata and year resolution at acquisition (`structured_sources`, `acquire`), cleaning (`clean`), `llm_judge` sentence scoring and gap discovery (`sentence_align`, `align`), word links and senses (`align`, `sense`). Those are limited by Claude usage limits and per-token cost, which a GPU doesn't change. The free-alignment plan above avoids them for training data: a fine-tuned model needs only sentence pairs, not word links, senses or UD tags. A GPU then helps in three places: (1) embeddings, for sentence alignment within sections and for the Search API index (`build_index.py` took over 50 minutes to embed 811 Greek pairs on this Pi's CPU, 2026-12-28); (2) an open LLM served on a rented GPU could clean or judge in bulk with no usage limit, paid per hour instead of per token, if it scores close enough to Claude on a sample; (3) fine-tuning itself.
+
+**Evaluation (before choosing a candidate).** A held-out test set split by work, not by sentence, so no test sentence's neighbours are in training; reported per language pair and target period. Automatic metrics (chrF++ and BLEU via `sacrebleu`, optionally COMET) plus a small human spot check. Every candidate, including the current pipeline, is scored on the same set.
+
+**Order of work:**
+1. Finish the end-to-end production check of the current pipeline (§9, in progress 2026-12-28).
+2. Build the free-alignment data paths (Bible verses, Perseus citation sections) and the test-set split.
+3. Run the evaluation harness on the current pipeline, which gives the score to beat.
+4. Fine-tune mT5 and ByT5 on a cloud GPU (free Kaggle/Colab hours first, rented if needed), score them; try a LoRA LLM if they fall short.
+5. Plug the winner into `translate()` as the generation step, keeping retrieval for grounding and annotations if it still helps on the test set.
+
+**Open questions:** whether retrieved examples still help a fine-tuned model (measure it); which GPU service; where trained weights live (Hugging Face model repo, like the index's dataset repo); how big a model the Pi can run at acceptable speed.
+
