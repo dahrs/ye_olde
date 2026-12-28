@@ -82,7 +82,9 @@ _NATIVE_MATCH_THRESHOLD = 0.75
 _LANGUAGE_OF_STAGE = {"ang": "eng", "enm": "eng", "eng": "eng"}
 
 
-def _same_language(lang_a: str, lang_b: str) -> bool:
+def same_language(lang_a: str, lang_b: str) -> bool:
+    """Whether `lang_a`/`lang_b` are the same language, counting the
+    historical stages in `_LANGUAGE_OF_STAGE` as one (`ang`/`enm`/`eng`)."""
     return _LANGUAGE_OF_STAGE.get(lang_a, lang_a) == _LANGUAGE_OF_STAGE.get(lang_b, lang_b)
 
 
@@ -179,7 +181,7 @@ def resolve(
             note=f"attested via {hit.citation or 'corpus'} lookup (confidence {hit.confidence:.2f})",
         )
 
-    if not _same_language(lang_a, lang_b):
+    if not same_language(lang_a, lang_b):
         return FallbackResult(
             status="unattested",
             form=term,
@@ -214,4 +216,4 @@ def resolve_constructed(term: str, lang_a: str, year_a: int, lang_b: str, year_b
     )
 
 
-__all__ = ["FallbackResult", "resolve", "resolve_loan", "resolve_constructed"]
+__all__ = ["FallbackResult", "resolve", "resolve_loan", "resolve_constructed", "same_language"]

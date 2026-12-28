@@ -23,8 +23,9 @@ competence for the target period, the same "prefer content words over
 function words" scoping this codebase's alignment prompts already use
 (`prompt/ingest.yaml`), not a per-token substitution cipher. A name
 (`classify.TokenTag.is_name`) bypasses `fallback` entirely and passes
-through unchanged (spec §2/§4: no period name-form registry exists to look
-one up in yet).
+through unchanged within one language (spec §2/§4: no period name-form
+registry exists to look one up in yet); between different languages it is
+marked `"unattested"` so `generation` renders its conventional target form.
 
 No pivot representation beyond `list[generation.GroundedForm]` exists yet —
 deliberately: the spec's original "sense units, names, source structure"
@@ -63,6 +64,20 @@ def _resolve_forms(
 ) -> list[generation.GroundedForm]:
     forms: list[generation.GroundedForm] = []
     for tag in tags:
+        if tag.is_name and not fallback.same_language(lang_a, lang_b):
+            # Between different languages a name has a conventional target
+            # form (Ἕλληνες -> "Greeks", Σωκράτης -> "Socrates"); passing it
+            # through left Greek script in English output (production check,
+            # 2026-12-28). Generation renders it, as for any unattested word.
+            forms.append(
+                generation.GroundedForm(
+                    span=tag.text,
+                    form=tag.text,
+                    status="unattested",
+                    note="proper name — rendered in the target language's conventional form by the generation step",
+                )
+            )
+            continue
         if tag.is_name:
             forms.append(
                 generation.GroundedForm(

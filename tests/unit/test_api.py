@@ -112,3 +112,24 @@ def test_translate_identity_case_with_no_content_words(monkeypatch):
     result = api.translate("hi", "eng", 2000, "eng", 2000)
     assert result.sentence == "hi"
     assert result.annotations == []
+
+
+def _translate_one_name(monkeypatch, lang_a: str, lang_b: str) -> api.Translation:
+    tags = [TokenTag(text="Ἕλληνες", lemma="Ἕλλην", upos="PROPN", feats=None, deprel="nsubj", ner="NORP")]
+    monkeypatch.setattr(api.classify, "classify", lambda *a, **k: tags)
+    monkeypatch.setattr(api.generation, "generate", lambda *a, **k: "Greeks.")
+    monkeypatch.setattr(
+        api.generation, "self_check", lambda *a, **k: SelfCheckResult(approved=True, sentence="Greeks.", note="")
+    )
+    return api.translate("Ἕλληνες.", lang_a, -400, lang_b, 1900)
+
+
+def test_translate_renders_a_name_between_different_languages(monkeypatch):
+    # Production check (2026-12-28): passing names through left Greek script in English output.
+    result = _translate_one_name(monkeypatch, "grc", "eng")
+    assert result.annotations[0].status == "unattested"
+
+
+def test_translate_passes_a_name_through_within_one_language(monkeypatch):
+    result = _translate_one_name(monkeypatch, "enm", "eng")
+    assert result.annotations[0].status == "name-passthrough"
