@@ -1,0 +1,40 @@
+# Public-domain Bible editions paired verse by verse by scripts/build_bible_pairs.py
+# (spec §14 data plan). All come from eBible.org's verse-per-line ("VPL") downloads:
+# https://ebible.org/Scriptures/<id>_vpl.zip
+#
+# year: the year of the edition's *language*, which is what the translation model is
+#   conditioned on, not the reprint's date: the Clementine Vulgate is Jerome's Latin
+#   (c. 405); the King James text on eBible is the 1769 standard spelling, not 1611.
+# versification: which verse-numbering family the edition follows. Old Testament verses
+#   are only paired within one family (the Vulgate/Douay-Rheims and the Septuagint/Brenton
+#   number the Psalms and several other books differently from the Hebrew-based
+#   Protestant editions). The New Testament is numbered the same everywhere and is
+#   paired across families.
+
+editions:
+  latVUC: {lang: lat, year: 405, title: Biblia Sacra Vulgata (Clementine), translator: Jerome, versification: vulgate}
+  grctr: {lang: grc, year: 80, title: Textus Receptus New Testament, translator: unknown, versification: hebrew}  # New Testament only, so its family never matters
+  grclxx: {lang: grc, year: -200, title: Septuagint, translator: unknown, versification: lxx}
+  engWycliffe: {lang: enm, year: 1395, title: Wycliffe Bible (portions), translator: John Wycliffe, versification: vulgate}
+  engtnt: {lang: eng, year: 1534, title: Tyndale New Testament, translator: William Tyndale, versification: hebrew}  # New Testament only
+  enggnv: {lang: eng, year: 1599, title: Geneva Bible, translator: Geneva translators, versification: hebrew}
+  eng-kjv: {lang: eng, year: 1769, title: King James Version, translator: King James translators, versification: hebrew}
+  engDRA: {lang: eng, year: 1752, title: Douay-Rheims (Challoner revision), translator: Richard Challoner, versification: vulgate}
+  engwebster: {lang: eng, year: 1833, title: Webster Bible, translator: Noah Webster, versification: hebrew}
+  eng-Brenton: {lang: eng, year: 1851, title: Brenton English Septuagint, translator: Lancelot Brenton, versification: lxx}
+  eng-rv: {lang: eng, year: 1885, title: Revised Version, translator: Revision committee, versification: hebrew}
+  engylt: {lang: eng, year: 1898, title: Young's Literal Translation, translator: Robert Young, versification: hebrew}
+  eng-asv: {lang: eng, year: 1901, title: American Standard Version, translator: ASV committee, versification: hebrew}
+  engwebp: {lang: eng, year: 2000, title: World English Bible, translator: WEB volunteers, versification: hebrew}
+
+# Source edition -> target editions. Ancient languages into every dated English edition,
+# then older English into modern English (the diachronic pairs).
+pairs:
+  latVUC: [engWycliffe, engDRA, engtnt, enggnv, eng-kjv, engwebster, eng-rv, engylt, eng-asv, engwebp]
+  grctr: [engWycliffe, engtnt, enggnv, eng-kjv, engDRA, engwebster, eng-rv, engylt, eng-asv, engwebp]
+  grclxx: [eng-Brenton]
+  engWycliffe: [engwebp]
+  engtnt: [engwebp]
+  enggnv: [engwebp]
+  eng-kjv: [engwebp]
+  engDRA: [engwebp]

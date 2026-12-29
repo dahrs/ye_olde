@@ -62,7 +62,7 @@ src/ye_olde/
 search_api/         # standalone service (spec §10) — deployed to Google Cloud Run,
                      # separately from the pipeline above; see search_api/README.md
 contributions/      # community-submitted JSON entries (§3b), validated by CI on PR
-data/               # gitignored corpora/index artifacts (raw/processed/index)
+data/               # corpora/index artifacts (raw/processed/index); data/bible is gitignored
 scripts/            # CLI entrypoints (ingestion runner, translate demo)
 tests/              # unit/ and integration/
 ```
@@ -433,6 +433,22 @@ dataset a real deployed service reads from; a bad local build reaching productio
 check in between is the exact failure mode keeping this manual avoids. `search_api` won't see a
 push until its next cold start or a manual redeploy (spec §13c/§13d) — its file listing is cached
 per-process with no live-refresh endpoint.
+
+**5. Build verse-aligned Bible pairs (`scripts/build_bible_pairs.py`)** — training data for the
+translation model (spec §14), aligned by verse number with no LLM and no embeddings. Downloads
+the public-domain eBible.org editions listed in `data/catalog/bible_editions.yaml` (Clementine
+Vulgate, Textus Receptus, Septuagint, and dated English editions from Wycliffe 1395 to the World
+English Bible) and writes `bitext.jsonl` files in the same format as step 1:
+```
+python scripts/build_bible_pairs.py              # all pairs in the catalogue (~17 s on the Pi)
+python scripts/build_bible_pairs.py --only grctr # only pairs whose source is that edition
+```
+Output goes to `data/bible/` (`raw/` downloads, `processed/` pairs, ~240MB), which on the reference
+Pi is a symlink to `/media/dahrs/My_passport/ye_olde-bible` and is gitignored. Old Testament verses
+are only paired within one numbering family (the Vulgate and Septuagint number the Psalms
+differently from Protestant editions); see `ye_olde.ingest.bible`. The pairs can be indexed with
+step 2 (`--processed-dir data/bible/processed`), but embedding ~290k pairs on the Pi's CPU would
+take days: do that on a GPU.
 
 ## Search API (spec §10)
 

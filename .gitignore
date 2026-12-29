@@ -72,6 +72,11 @@ logs/
 # materialized on a given machine.
 data/sense_index
 data/sense_index/
+# Verse-aligned Bible editions and pairs (scripts/build_bible_pairs.py) --
+# hundreds of MB, rebuilt from public eBible.org downloads; a symlink to
+# the external drive on this machine, hence both forms as above.
+data/bible
+data/bible/
 db.sqlite3
 db.sqlite3-journal
 
