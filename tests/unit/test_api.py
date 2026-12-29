@@ -5,6 +5,8 @@ this should need a live model or Search API.
 
 from __future__ import annotations
 
+import pytest
+
 from ye_olde import api
 from ye_olde.classify import TokenTag
 from ye_olde.fallback import FallbackResult
@@ -133,3 +135,15 @@ def test_translate_renders_a_name_between_different_languages(monkeypatch):
 def test_translate_passes_a_name_through_within_one_language(monkeypatch):
     result = _translate_one_name(monkeypatch, "enm", "eng")
     assert result.annotations[0].status == "name-passthrough"
+
+
+def test_translate_does_not_look_up_a_negator_tagged_adv(monkeypatch):
+    # Production check (2026-12-28): οὐχ, tagged ADV, resolved to "Woe".
+    tags = [TokenTag(text="οὐχ", lemma="οὐ", upos="ADV", feats="Polarity=Neg", deprel="advmod", ner="O")]
+    monkeypatch.setattr(api.classify, "classify", lambda *a, **k: tags)
+    monkeypatch.setattr(api.fallback, "resolve", lambda *a, **k: pytest.fail("negators must not be looked up"))
+    monkeypatch.setattr(api.generation, "generate", lambda *a, **k: "not")
+    monkeypatch.setattr(
+        api.generation, "self_check", lambda *a, **k: SelfCheckResult(approved=True, sentence="not", note="")
+    )
+    assert api.translate("οὐχ", "grc", 100, "eng", 1910).annotations == []

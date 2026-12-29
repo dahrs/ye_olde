@@ -491,3 +491,45 @@ def test_lookup_lemma_match_supplies_the_span_ahead_of_a_closer_near_spelling(mo
 
     assert hit["highlighted_span"]["surface"] == "fair"
     assert hit["matched_lemma"] == "puella"
+
+
+def test_lookup_prefers_the_smallest_link_and_reports_its_size(monkeypatch) -> None:
+    # καὶ belongs to a 3-token phrase link and to its own 1-token link; the
+    # span must come from the 1-token link.
+    rows = [
+        {
+            **_LEMMA_ROWS[0],
+            "source_tokens": ["δικαιοσύνη", "καὶ", "εὐμένεια"],
+            "target_tokens": ["justice", "and", "goodness"],
+            "alignment_links": [
+                {"source_idx": [0, 1, 2], "target_idx": [0, 1, 2], "source_lemma": "δικαιοσύνη"},
+                {"source_idx": [1], "target_idx": [1], "source_lemma": "καί"},
+            ],
+        }
+    ]
+    _patch_shards(monkeypatch, rows)
+
+    hit = client.get(
+        "/lookup", params={"text": "καὶ", "lang": "lat", "year": 2, "target_lang": "eng", "target_year": 1855}
+    ).json()["results"][0]
+
+    assert hit["highlighted_span"]["surface"] == "and"
+    assert hit["link_token_count"] == 1
+
+
+def test_lookup_reports_a_phrase_link_size_when_no_smaller_link_exists(monkeypatch) -> None:
+    rows = [
+        {
+            **_LEMMA_ROWS[0],
+            "source_tokens": ["δικαιοσύνη", "καὶ", "εὐμένεια"],
+            "target_tokens": ["justice", "and", "goodness"],
+            "alignment_links": [{"source_idx": [0, 1, 2], "target_idx": [0, 1, 2], "source_lemma": "δικαιοσύνη"}],
+        }
+    ]
+    _patch_shards(monkeypatch, rows)
+
+    hit = client.get(
+        "/lookup", params={"text": "καὶ", "lang": "lat", "year": 2, "target_lang": "eng", "target_year": 1855}
+    ).json()["results"][0]
+
+    assert hit["link_token_count"] == 3

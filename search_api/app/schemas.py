@@ -88,6 +88,11 @@ class LookupResult(BaseModel):
     # the highlighted span is taken from, if it has one.
     matched_surface: str | None = None
     edit_distance: int | None = None
+    # How many query-side tokens the alignment link behind
+    # `highlighted_span` covers: 1 when the span translates the matched
+    # token alone, more when it translates a phrase the token is only part
+    # of. None when there's no span.
+    link_token_count: int | None = None
 
 
 class LookupQuery(BaseModel):

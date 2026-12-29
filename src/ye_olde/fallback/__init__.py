@@ -124,7 +124,9 @@ def _match_rank(hit: retrieval.LookupHit, lemma: str | None) -> int | None:
     return 2
 
 
-def _best_attested(hits: list[retrieval.LookupHit], lemma: str | None) -> tuple[retrieval.LookupHit, str] | None:
+def _best_attested(
+    hits: list[retrieval.LookupHit], lemma: str | None, *, term_token_count: int
+) -> tuple[retrieval.LookupHit, str] | None:
     # Unusable hits (no highlighted_span to extract a word-level form from,
     # a rejected near-spelling, or below the confidence threshold) are
     # dropped before ranking, so however many of them /lookup returns, they
@@ -136,6 +138,11 @@ def _best_attested(hits: list[retrieval.LookupHit], lemma: str | None) -> tuple[
     for hit in hits:
         rank = _match_rank(hit, lemma)
         if hit.highlighted_span is None or rank is None or hit.confidence < _NATIVE_MATCH_THRESHOLD:
+            continue
+        # A span from a link covering more source tokens than were queried
+        # translates a whole phrase the term is only part of: production
+        # check, 2026-12-28, καὶ came back as "supplicating and entreating".
+        if hit.link_token_count is not None and hit.link_token_count > term_token_count:
             continue
         # An unknown distance (an older search_api) sorts after every known one.
         distance = hit.edit_distance if hit.edit_distance is not None else 1_000
@@ -170,9 +177,12 @@ def resolve(
     lemma, see `_match_rank`) and, if the surface form finds nothing
     usable, as a second query.
     """
-    best = _best_attested(retrieval.lookup(term, lang_a, year_a, lang_b, year_b, lemma=lemma), lemma)
+    term_token_count = max(len(term.split()), 1)
+    hits = retrieval.lookup(term, lang_a, year_a, lang_b, year_b, lemma=lemma)
+    best = _best_attested(hits, lemma, term_token_count=term_token_count)
     if best is None and lemma is not None and lemma.casefold() != term.casefold():
-        best = _best_attested(retrieval.lookup(lemma, lang_a, year_a, lang_b, year_b, lemma=lemma), lemma)
+        hits = retrieval.lookup(lemma, lang_a, year_a, lang_b, year_b, lemma=lemma)
+        best = _best_attested(hits, lemma, term_token_count=term_token_count)
     if best is not None:
         hit, span = best
         return FallbackResult(

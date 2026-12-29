@@ -171,3 +171,21 @@ def test_resolve_keeps_the_passthrough_between_stages_of_the_same_language(monke
     monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: [])
     result = fallback.resolve("bearn", "ang", 975, "eng", 2021)
     assert result.status == "anachronism-passthrough"
+
+
+def test_resolve_rejects_a_span_that_translates_a_longer_phrase(monkeypatch):
+    # Production check (2026-12-28): καὶ came back as "supplicating and entreating".
+    hits = [
+        _hit("supplicating and entreating", 0.95, matched_surface="καὶ", edit_distance=0, link_token_count=3),
+        _hit("and", 0.8, matched_surface="καὶ", edit_distance=0, link_token_count=1),
+    ]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("καὶ", "grc", 100, "eng", 1910, lemma="καί")
+    assert result.form == "and"
+
+
+def test_resolve_marks_a_word_unattested_when_only_phrase_links_match(monkeypatch):
+    hits = [_hit("Woe that it should be", 0.95, matched_surface="οὐχ", edit_distance=0, link_token_count=2)]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("οὐχ", "grc", 100, "eng", 1910, lemma="οὐ")
+    assert result.status == "unattested"

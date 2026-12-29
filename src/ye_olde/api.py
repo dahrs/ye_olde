@@ -88,8 +88,11 @@ def _resolve_forms(
                 )
             )
             continue
-        if tag.upos not in _CONTENT_UPOS:
-            continue  # function word: generation renders it directly, not looked up per-token
+        if tag.upos not in _CONTENT_UPOS or "Polarity=Neg" in (tag.feats or ""):
+            # Function word, or a negator (often tagged ADV): generation
+            # renders it directly. Looking up negators pulled in wrong corpus
+            # links (production check 2026-12-28: οὐχ -> "Woe").
+            continue
         # The surface form, not the lemma: the index holds inflected forms as
         # they appear in the corpus. The lemma lets resolve() also accept
         # other inflections of the same word, and is its second query.

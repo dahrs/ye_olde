@@ -704,12 +704,18 @@ def lookup_passages(
             links = row.get("alignment_links") or []
             span = None
             matched_upos = matched_ner = matched_lemma = None
+            link_token_count = None
             for idx in match_order:
-                link = next((link for link in links if idx in link[link_query_key]), None)
-                if link is not None:
+                # The smallest link containing the token: a phrase link that
+                # merely contains it (καὶ inside "justice and goodness")
+                # highlights the whole phrase's translation, not the token's.
+                containing = [link for link in links if idx in link[link_query_key]]
+                if containing:
+                    link = min(containing, key=lambda link: len(link[link_query_key]))
                     span_idx = link[link_other_key]
                     span = HighlightedSpan(token_idx=span_idx, surface=" ".join(other_tokens[i] for i in span_idx))
                     matched_upos, matched_ner, matched_lemma = _link_tags(link, query_prefix)
+                    link_token_count = len(link[link_query_key])
                     best_idx = idx
                     break
             results.append(
@@ -725,6 +731,7 @@ def lookup_passages(
                     matched_lemma=matched_lemma,
                     matched_surface=query_tokens[best_idx],
                     edit_distance=distances[best_idx],
+                    link_token_count=link_token_count,
                 )
             )
     if upos or ner:

@@ -21,7 +21,8 @@ mid-2026, see spec §10).
   says which token matched (`matched_surface`), how far its spelling is from `text`
   (`edit_distance`, 0 = exact) and, when it has an alignment link, that token's `matched_lemma`.
   The optional `lemma` also matches any token whose alignment link carries that lemma, however it's
-  spelled (`lemma=disco` finds `Discite`).
+  spelled (`lemma=disco` finds `Discite`). `link_token_count` says how many query-side tokens the alignment link behind the
+  span covers (1 = the span translates the matched token alone; the smallest such link is used).
 - `GET /search?text=&lang=&year=&window=&top_k=` — semantic passage search: ranks indexed
   passages by embedding similarity to `text` (not exact match), across every language pair that
   has `lang` on either side, optionally restricted to within `window` years of `year`. Each

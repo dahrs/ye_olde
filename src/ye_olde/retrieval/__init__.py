@@ -86,6 +86,10 @@ class LookupHit(BaseModel):
     matched_surface: str | None = None
     edit_distance: int | None = None
     matched_lemma: str | None = None
+    # How many query-side tokens the link behind `highlighted_span` covers
+    # (1 = the span translates the matched token alone). None from an older
+    # search_api, or when there's no span.
+    link_token_count: int | None = None
 
 
 def lookup(
@@ -138,6 +142,7 @@ def lookup(
             matched_surface=hit.get("matched_surface"),
             edit_distance=hit.get("edit_distance"),
             matched_lemma=hit.get("matched_lemma"),
+            link_token_count=hit.get("link_token_count"),
         )
         for hit in hits
     ]
