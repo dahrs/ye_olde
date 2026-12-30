@@ -495,9 +495,22 @@ The current pipeline is a competitor, not only a baseline: if it measures best, 
 **Order of work:**
 1. Finish the end-to-end production check of the current pipeline (§9, in progress 2026-12-28).
 2. Build the free-alignment data paths (Bible verses, Perseus citation sections) and the test-set split. **Done 2026-12-29.**
-3. Run the evaluation harness on the current pipeline, which gives the score to beat.
+3. Run the evaluation harness on the current pipeline, which gives the score to beat. **Done 2026-12-29** (baseline above).
 4. Fine-tune mT5 and ByT5 on a cloud GPU (free Kaggle/Colab hours first, rented if needed), score them; try a LoRA LLM if they fall short.
 5. Plug the winner into `translate()` as the generation step, keeping retrieval for grounding and annotations if it still helps on the test set.
+
+**Baseline: the current pipeline, 2026-12-29** (`eval/reports/translations/baseline_2026-12-29.md`; 110 test sentences/passages, Claude via the Claude Code CLI, production Search API; chrF++ / BLEU against the primary reference):
+
+| Test sample | Pipeline | Another human translation, same sentences |
+|---|---|---|
+| Vulgate (Latin) NT → ASV 1901, 25 verses | 74.8 / 62.1 | KJV 1769: 74.6 / 62.3; WEB 2000: 65.5 / 44.3 |
+| Greek NT → ASV 1901, 25 verses | 68.1 / 48.2 | KJV 1769: 81.7 / 71.0; WEB 2000: 65.5 / 42.5 |
+| Septuagint → Brenton 1851, 15 verses | 66.5 / 46.0 | (no other English edition) |
+| Vulgate → Douay-Rheims 1752, 15 verses | 71.8 / 53.8 | — |
+| Perseus Greek passages, 15 (unindexed works) | **50.6 / 22.3** | — |
+| Perseus Latin passages, 15 (unindexed works) | **45.7 / 15.8** | — |
+
+Reading it: on the Bible the pipeline scores like a human translation in the King James tradition, because the LLM has read the English Bible and echoes it (James 2:22 came out as the ASV/KJV wording), so Bible scores measure memory as much as translation and are not a fair yardstick between candidates; a fine-tuned model would also be trained on these very editions. The Perseus rows are the real baseline: passages from works not in the Search API index, scored against 1856-2024 translations that are often free (Murphy's Tacitus paraphrases), which caps chrF++ well below 100 for any system. The spot check found literal but mostly correct output, with some errors (Latin "per voluptates" rendered "through pride"; Greek "ἥλιος" kept as the name "Helios"). The pipeline takes 30-50 s per verse and 1.5-3 minutes per passage on the Pi. Samples this small have wide error bars (a few chrF++ points); use more sentences before deciding between close candidates.
 
 **GPU service (chosen 2026-12-29, from published prices, not measured).** (1) Kaggle notebooks first: free, about 30 GPU hours a week (two T4s, 12-hour sessions; reported, the quota floats), enough for mT5-base and ByT5-small runs. The T4 has no bf16, and T5-family models overflow in fp16, so train them in fp32 there. (2) Then RunPod for larger runs (mT5-large, ByT5-base, a LoRA 7-8B LLM): A100 80GB at about $1.39/h (Community Cloud) or $2.19/h (Secure Cloud), late-2026 listings. Vast.ai is often cheaper but its hosts vary in reliability; Colab pay-as-you-go lists A100 time cheaply but sessions are pre-empted. Re-check prices before renting. Weights go to a Hugging Face model repo either way.
 
