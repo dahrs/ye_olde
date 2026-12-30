@@ -147,3 +147,18 @@ def test_translate_does_not_look_up_a_negator_tagged_adv(monkeypatch):
         api.generation, "self_check", lambda *a, **k: SelfCheckResult(approved=True, sentence="not", note="")
     )
     assert api.translate("οὐχ", "grc", 100, "eng", 1910).annotations == []
+
+
+def test_translate_passes_source_sentence_and_draft_to_self_check(monkeypatch):
+    monkeypatch.setattr(api.classify, "classify", lambda *a, **k: [])
+    monkeypatch.setattr(api.generation, "generate", lambda *a, **k: "He came.")
+    seen = []
+
+    def fake_check(*args, **kwargs):
+        seen.append(args[:2])
+        return SelfCheckResult(approved=True, sentence="He did not come.", note="")
+
+    monkeypatch.setattr(api.generation, "self_check", fake_check)
+    result = api.translate("Non venit.", "lat", 50, "eng", 2000)
+    assert seen == [("Non venit.", "He came.")]
+    assert result.sentence == "He did not come."

@@ -139,7 +139,7 @@ def translate(
     forms = _resolve_forms(tags, lang_a, year_a, lang_b, year_b, model=model)
 
     draft = generation.generate(sentence, lang_b, year_b, forms, model=model)
-    checked = generation.self_check(draft, lang_b, year_b, forms, model=model)
+    checked = generation.self_check(sentence, draft, lang_b, year_b, forms, model=model)
 
     annotations = [Annotation(span=f.span, status=f.status, note=_annotation_note(f, checked)) for f in forms]
     return Translation(sentence=checked.sentence, annotations=annotations)

@@ -93,15 +93,31 @@ class SelfCheckResult(BaseModel):
 
 
 def self_check(
-    draft_sentence: str, lang_b: str, year_b: int, forms: list[GroundedForm], *, model: str | None = None
+    source_sentence: str,
+    draft_sentence: str,
+    lang_b: str,
+    year_b: int,
+    forms: list[GroundedForm],
+    *,
+    model: str | None = None,
 ) -> SelfCheckResult:
     """Second, independent LLM call verifying `draft_sentence` actually uses
-    every `forms[i].form` — see module docstring for why this is always a
-    separate call, unconditionally made, never a tool `generate` might
-    invoke (or skip) on its own.
+    every `forms[i].form` *and* still means what `source_sentence` means —
+    see module docstring for why this is always a separate call,
+    unconditionally made, never a tool `generate` might invoke (or skip) on
+    its own.
+
+    The source sentence is passed because a check against the grounded
+    forms alone can't see a meaning error that involves no grounded form:
+    the 2026-12-28 smoke test dropped a negation (the negator is
+    deliberately never looked up, so it isn't in `forms`) and the check
+    approved it (plan doc §9).
     """
     prompt = (
-        f"DRAFT SENTENCE: {draft_sentence}\nTARGET: {lang_b}, year {year_b}\nGROUNDED FORMS:\n{_format_forms(forms)}"
+        f"SOURCE SENTENCE: {source_sentence}\n"
+        f"DRAFT SENTENCE: {draft_sentence}\n"
+        f"TARGET: {lang_b}, year {year_b}\n"
+        f"GROUNDED FORMS:\n{_format_forms(forms)}"
     )
     raw = call_llm_json(prompt, system=_SELF_CHECK_SYSTEM_PROMPT, model=model)
     if not isinstance(raw, dict):
