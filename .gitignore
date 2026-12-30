@@ -235,3 +235,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+data/splits
+data/splits/
+data/perseus_sections
+data/perseus_sections/

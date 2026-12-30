@@ -1,0 +1,67 @@
+# Held-out dev/test split for training and scoring translation models (spec §14).
+# Read by ye_olde.ingest.splits; scripts/build_splits.py writes the split files.
+#
+# Everything is held out by whole book or whole work, never by single pair: the
+# same verse exists in up to 11 editions, and neighbouring sentences of a work
+# share names and phrasing, so a pair-level split would leak test text into
+# training. Never move a book or work out of `test` once a score has been
+# reported on it: scores before and after would no longer be comparable.
+
+# Bible books (eBible.org codes), across every edition and edition pair.
+# Test NT: John (narrative and discourse with few synoptic parallels) and James.
+# Test OT: short narrative, prophetic and wisdom books present in the Vulgate,
+# Septuagint and Protestant editions alike, plus Tobit (Vulgate/Septuagint only).
+bible_books:
+  test: [JOH, JAM, RUT, JDG, JON, JOE, AMO, MIC, ECC, TOB]
+  dev: [PHI, COL, 1TH, OBA, NAH, HAB, ZEP, HAG, MAL, LAM]
+
+# Other works, by their data/processed folder name (the original-language
+# document's corpus filename). Listed works override the hash rule below.
+works:
+  test:
+    - grc-165-Electrum-Lucian-Perseus_Digital_Library
+    - grc-BC400-Against_Theomnestus_2-Lysias-Perseus_Digital_Library
+    - lat-2-Medicamina_faciei_femineae-P_Ovidius_Naso-Perseus_Digital_Library
+    - eng-1874-De_Amore_Prolis-R_Brown-Perseus_Digital_Library
+    - ang-995-The_Old_English_Physiologus-Cynewulf-Project_Gutenberg
+  dev:
+    - grc-BC356-To_Timotheus-Isocrates-Perseus_Digital_Library
+    - grc-100-Comparison_of_Pericles_and_Fabius_Maximus-Plutarch-Perseus_Digital_Library
+
+# A work not listed above goes to test or dev by a stable hash of its folder
+# name (sha256, first 8 hex digits, mod 100): below test_percent → test, below
+# test_percent + dev_percent → dev, otherwise train. Adding new works never
+# moves an existing one.
+test_percent: 5
+dev_percent: 5
+
+# New Testament books acquired from Perseus as separate works follow the Bible
+# book split, by the title in their folder name (`grc-65-Titus-New_Testament-...`).
+perseus_bible_books:
+  Matthew: MAT
+  Mark: MAR
+  Luke: LUK
+  John: JOH
+  Acts: ACT
+  Romans: ROM
+  1_Corinthians: 1CO
+  2_Corinthians: 2CO
+  Galatians: GAL
+  Ephesians: EPH
+  Philippians: PHI
+  Colossians: COL
+  1_Thessalonians: 1TH
+  2_Thessalonians: 2TH
+  1_Timothy: 1TI
+  2_Timothy: 2TI
+  Titus: TIT
+  Philemon: PHM
+  Hebrews: HEB
+  James: JAM
+  1_Peter: 1PE
+  2_Peter: 2PE
+  1_John: 1JO
+  2_John: 2JO
+  3_John: 3JO
+  Jude: JUD
+  Revelation: REV

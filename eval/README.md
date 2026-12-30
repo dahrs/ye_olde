@@ -125,3 +125,39 @@ report only shows a drop rate when both numbers for that run are given).
   re-run `make_baseline.py` against a freshly re-cleaned
   `data/processed/<work>/`) to pick up the new format; there's no
   migration path back onto an old cache file.
+
+## Translation quality (spec §14)
+
+Scores any translation system on a fixed sample of the held-out test split
+(`data/splits/test.jsonl`, built by `scripts/build_splits.py`), so the current
+pipeline and every fine-tuned model are compared on identical sentences.
+
+1. `translate_test_set.py` picks a deterministic sample (same filters, `--sample`
+   and `--seed` give the same sentences), translates it and writes one JSON line
+   per sentence under `outputs/translations/`. It resumes after an interruption
+   and retries failed sentences. `--system pipeline` runs `ye_olde.api.translate()`;
+   `--system reference:<year>` uses another human translation of the same
+   sentence, which shows how much two human translations agree.
+2. `score_translations.py` computes corpus chrF++ and BLEU (`mt_metrics.py`,
+   sacrebleu's definitions re-implemented; checked identical to sacrebleu 2.6.0)
+   against the primary reference (the edition dated `--target-year`) and against
+   every reference translation of the sentence, and lists the lowest-scoring
+   sentences for a human spot check.
+
+```bash
+python eval/translate_test_set.py --source-lang lat --source-year 405 --target-year 1901 --sample 25 \
+    --output eval/outputs/translations/pipeline_lat-405_eng-1901.jsonl
+python eval/score_translations.py eval/outputs/translations/*.jsonl \
+    --report eval/reports/translations/baseline.md
+```
+
+A model trained elsewhere (a cloud GPU) is scored by writing its outputs in the
+same JSON-lines format (`id`, `system`, `hypothesis`, `primary_reference`,
+`references_by_year`, ...) for the same sample.
+
+**Caveats.** Frontier LLMs have read the English Bible, so Bible scores flatter
+the LLM pipeline (outputs echo King James wording). Perseus test works were in
+the Search API index when the first baseline was taken (2026-12-29), so the
+pipeline's lookups could retrieve their own test pairs. "All refs" scores are
+inflated by the King James family (Webster, RV, ASV are revisions of it); compare
+systems on the same column, not across columns.
