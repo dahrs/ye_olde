@@ -719,13 +719,19 @@ def _citable_n(elem: ElementTree.Element) -> str | None:
     return n
 
 
-def tei_citation_sections(root: ElementTree.Element) -> dict[Citation, str]:
+def tei_citation_sections(
+    root: ElementTree.Element, *, milestone_units: tuple[str, ...] = ("section",)
+) -> dict[Citation, str]:
     """A TEI document's text keyed by citation path, in document order:
     `("1", "2", "3")` for book 1, chapter 2, section 3. Text directly in a
     division (not in a citable child) goes to that division's own path; a
-    `<milestone unit="section" n="...">` inside a division starts a deeper
-    key. Notes, headings and other apparatus are dropped. Raises
-    `ValueError` if the document has no `<body>`.
+    `<milestone unit="..." n="...">` of one of `milestone_units` (compared
+    case-insensitively) inside a division starts a deeper key. Verse is
+    usually cited by line, which originals and translations don't share,
+    but Perseus marks both with the same `card` milestones, so
+    `milestone_units=("card",)` pairs verse. Notes, headings and other
+    apparatus are dropped. Raises `ValueError` if the document has no
+    `<body>`.
     """
     body = root.find(f".//{_tei_ns(root)}body")
     if body is None:
@@ -747,7 +753,7 @@ def tei_citation_sections(root: ElementTree.Element) -> dict[Citation, str]:
             if n is not None:
                 walk(child, (*path, n), [])
             elif tag == "milestone":
-                if child.get("unit") == "section" and child.get("n"):
+                if (child.get("unit") or "").lower() in milestone_units and child.get("n"):
                     milestone[:] = [str(child.get("n")).strip()]
             elif tag not in _SECTION_SKIP_TAGS:
                 walk(child, path, milestone)

@@ -25,6 +25,8 @@ Usage:
         --output eval/outputs/translations/pipeline_lat-405_eng-1901.jsonl
     python eval/translate_test_set.py --source-lang grc --source-year -200 --target-year 1851 --sample 15 \\
         --output eval/outputs/translations/pipeline_grc-BC200_eng-1851.jsonl
+    python eval/translate_test_set.py --source-lang lat --sentence-method tei_citation --exclude-works-in data/processed --sample 15 \\
+        --output eval/outputs/translations/pipeline_lat_perseus.jsonl
 """
 
 from __future__ import annotations
@@ -66,10 +68,14 @@ def load_items(
     source_lang: str,
     source_year: int | None,
     target_lang: str,
-    target_year: int,
+    target_year: int | None,
     work_filter: str | None,
+    sentence_method: str | None = None,
+    exclude_works: frozenset[str] = frozenset(),
 ) -> list[TestItem]:
-    """One item per distinct source sentence that has a `target_year` translation."""
+    """One item per distinct source sentence that has a `target_year`
+    translation; with `target_year=None`, each sentence's latest translation
+    is its primary reference (for works whose translations differ in date)."""
     groups: dict[tuple[str, int, str], list[dict[str, Any]]] = {}
     with split_file.open(encoding="utf-8") as lines:
         for line in lines:
@@ -80,12 +86,19 @@ def load_items(
                 continue
             if work_filter is not None and work_filter not in record["work_key"]:
                 continue
+            if sentence_method is not None and record["sentence_method"] != sentence_method:
+                continue
+            if record["work_key"] in exclude_works:
+                continue
             key = (record["source_lang"], record["source_year"], record["source_text"])
             groups.setdefault(key, []).append(record)
     items = []
     for (lang, year, text), records in groups.items():
         by_year = {r["target_year"]: r["target_text"] for r in records}
-        primary = next((r for r in records if r["target_year"] == target_year), None)
+        if target_year is None:
+            primary = max(records, key=lambda r: r["target_year"])
+        else:
+            primary = next((r for r in records if r["target_year"] == target_year), None)
         if primary is None:
             continue
         items.append(
@@ -97,7 +110,7 @@ def load_items(
                 source_year=year,
                 source_text=text,
                 target_lang=target_lang,
-                target_year=target_year,
+                target_year=primary["target_year"],
                 primary_reference=primary["target_text"],
                 references_by_year=by_year,
             )
@@ -210,8 +223,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--source-lang", required=True)
     parser.add_argument("--source-year", type=int, help="only this source edition (e.g. -200 for the Septuagint)")
     parser.add_argument("--target-lang", default="eng")
-    parser.add_argument("--target-year", type=int, required=True)
+    parser.add_argument("--target-year", type=int, help="default: each sentence's latest translation")
     parser.add_argument("--work-filter", help="only works whose folder name contains this text")
+    parser.add_argument("--sentence-method", help="only pairs aligned this way (verse_id, tei_citation, ...)")
+    parser.add_argument(
+        "--exclude-works-in",
+        type=Path,
+        help="skip works with a folder here (e.g. data/processed, whose works are in the Search API index)",
+    )
     parser.add_argument("--sample", type=int, help="number of sentences (default: all)")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--system", default="pipeline")
@@ -225,6 +244,10 @@ def main(argv: list[str] | None = None) -> None:
             target_lang=args.target_lang,
             target_year=args.target_year,
             work_filter=args.work_filter,
+            sentence_method=args.sentence_method,
+            exclude_works=frozenset(p.name for p in args.exclude_works_in.iterdir())
+            if args.exclude_works_in
+            else frozenset(),
         )
         chosen = sample_items(items, args.sample, args.seed)
         print(f"{len(chosen)} of {len(items)} candidate sentences", flush=True)

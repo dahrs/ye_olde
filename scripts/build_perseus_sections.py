@@ -48,6 +48,9 @@ _log = get_logger(__name__)
 
 _DEFAULT_REPOS = ["PerseusDL/canonical-greekLit", "PerseusDL/canonical-latinLit"]
 _TARGET_LANGS = {"eng"}
+# Milestone units tried for splitting divisions; the one pairing more passages wins (prose is
+# usually cut by section, verse by Perseus's `card` milestones, see `tei_citation_sections`).
+_MILESTONES: tuple[tuple[str, ...], ...] = (("section",), ("card",))
 
 
 def _version(urn: str) -> str:
@@ -64,22 +67,30 @@ def pair_work(work: PerseusWork, index: WorkFolderIndex, output_dir: Path, *, in
     if found is None:
         return {"status": "skipped", "reason": "not acquired under data/raw (no composition year)"}
     folder, anchor = found
-    edition_sections = {d.urn: tei_citation_sections(d.root) for d in editions}
+    edition_sections = {
+        (d.urn, units): tei_citation_sections(d.root, milestone_units=units) for d in editions for units in _MILESTONES
+    }
     files: list[dict[str, Any]] = []
     written: set[str] = set()
     for translation in translations:
         if translation.year is None:
             files.append({"translation": translation.urn, "skipped": "no publication year"})
             continue
-        target_sections = tei_citation_sections(translation.root)
-        best: tuple[TeiDocument, list[tuple[tuple[str, ...], str, str]], Any] | None = None
-        for edition in editions:
-            pairs, stats = pair_sections(edition_sections[edition.urn], target_sections)
-            if best is None or len(pairs) > len(best[1]):
-                best = (edition, pairs, stats)
+        best: tuple[TeiDocument, tuple[str, ...], list[tuple[tuple[str, ...], str, str]], Any] | None = None
+        for units in _MILESTONES:
+            target_sections = tei_citation_sections(translation.root, milestone_units=units)
+            for edition in editions:
+                pairs, stats = pair_sections(edition_sections[(edition.urn, units)], target_sections)
+                if best is None or len(pairs) > len(best[2]):
+                    best = (edition, units, pairs, stats)
         assert best is not None
-        edition, pairs, stats = best
-        entry: dict[str, Any] = {"edition": edition.urn, "translation": translation.urn, **asdict(stats)}
+        edition, units, pairs, stats = best
+        entry: dict[str, Any] = {
+            "edition": edition.urn,
+            "translation": translation.urn,
+            "milestones": list(units),
+            **asdict(stats),
+        }
         if pairs:
             source = Side(
                 lang=work.work_lang,

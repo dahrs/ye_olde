@@ -108,3 +108,43 @@ def test_make_translator_reference_returns_that_edition_or_fails() -> None:
         tts.make_translator("reference:2000")(item)
     with pytest.raises(ValueError, match="unknown system"):
         tts.make_translator("mystery")
+
+
+def test_load_items_without_target_year_uses_each_sentences_latest_translation(tmp_path: Path) -> None:
+    items = tts.load_items(
+        _split_file(tmp_path),
+        source_lang="lat",
+        source_year=None,
+        target_lang="eng",
+        target_year=None,
+        work_filter=None,
+        sentence_method="verse_id",
+    )
+    by_source = {i.source_text: (i.target_year, i.primary_reference) for i in items}
+    assert by_source["In principio erat Verbum"] == (1901, "In the beginning was the Word")
+    assert by_source["Et Verbum caro factum est"] == (1769, "And the Word was made flesh")
+    assert (
+        tts.load_items(
+            _split_file(tmp_path),
+            source_lang="lat",
+            source_year=None,
+            target_lang="eng",
+            target_year=None,
+            work_filter=None,
+            sentence_method="tei_citation",
+        )
+        == []
+    )
+
+
+def test_load_items_skips_excluded_works(tmp_path: Path) -> None:
+    items = tts.load_items(
+        _split_file(tmp_path),
+        source_lang="lat",
+        source_year=None,
+        target_lang="eng",
+        target_year=1901,
+        work_filter=None,
+        exclude_works=frozenset({"lat-405-Vulgata-Jerome-eBible_org"}),
+    )
+    assert items == []

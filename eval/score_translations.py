@@ -36,6 +36,14 @@ def _other_references(row: dict[str, Any]) -> list[str]:
     return [text for year, text in row["references_by_year"].items() if year != own_year]
 
 
+def _direction(rows: list[dict[str, Any]]) -> str:
+    def span(field: str) -> str:
+        values = sorted({int(row[field]) for row in rows})
+        return str(values[0]) if len(values) == 1 else f"{values[0]}..{values[-1]}"
+
+    return f"{rows[0]['source_lang']} {span('source_year')} → {rows[0]['target_lang']} {span('target_year')}"
+
+
 def score_file(path: Path) -> dict[str, Any]:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     ok = [row for row in rows if row.get("hypothesis")]
@@ -54,7 +62,7 @@ def score_file(path: Path) -> dict[str, Any]:
     return {
         "file": str(path),
         "system": first["system"],
-        "direction": f"{first['source_lang']} {first['source_year']} → {first['target_lang']} {first['target_year']}",
+        "direction": _direction(ok),
         "items": len(rows),
         "scored": len(ok),
         "errors": len(rows) - len(ok),

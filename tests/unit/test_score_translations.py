@@ -58,3 +58,12 @@ def test_format_report_has_one_row_per_file(tmp_path: Path) -> None:
     scores = [score_translations.score_file(_write(tmp_path / "p.jsonl", "pipeline", [(text, text, {"1901": text})]))]
     report = score_translations.format_report(scores)
     assert "| pipeline | lat 405 → eng 1901 | 1 | 0 | 100.0 |" in report
+
+
+def test_score_file_direction_shows_a_range_of_target_years(tmp_path: Path) -> None:
+    text = "in the beginning was the word of god"
+    path = _write(tmp_path / "p.jsonl", "pipeline", [(text, text, {"1901": text}), (text, text, {"1901": text})])
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[1]["target_year"] = 1925
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    assert score_translations.score_file(path)["direction"] == "lat 405 → eng 1901..1925"

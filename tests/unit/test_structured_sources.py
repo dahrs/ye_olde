@@ -614,3 +614,17 @@ def test_tei_citation_sections_splits_on_section_milestones_and_reads_legacy_div
 def test_tei_citation_sections_raises_without_body():
     with pytest.raises(ValueError, match="body"):
         ss.tei_citation_sections(ss._parse_xml(b"<TEI.2><text/></TEI.2>"))
+
+
+def test_tei_citation_sections_splits_verse_on_card_milestones_when_asked():
+    root = ss._parse_xml(
+        _tei_body(
+            '<div type="textpart" subtype="Book" n="1"><milestone unit="card" n="1"/>'
+            '<l n="1">μῆνιν ἄειδε θεὰ</l><l n="2">οὐλομένην</l><milestone unit="Card" n="32"/><l n="32">ἀλλʼ ἴθι</l></div>'
+        )
+    )
+    assert ss.tei_citation_sections(root, milestone_units=("card",)) == {
+        ("1", "1"): "μῆνιν ἄειδε θεὰ οὐλομένην",
+        ("1", "32"): "ἀλλʼ ἴθι",
+    }
+    assert ss.tei_citation_sections(root) == {("1",): "μῆνιν ἄειδε θεὰ οὐλομένην ἀλλʼ ἴθι"}
