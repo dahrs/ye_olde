@@ -216,7 +216,7 @@ def rename_folder_to_match_oldest(folder_path: Path, new_file: CorpusFile, *, ra
     return renamed
 
 
-def _normalize_for_matching(value: str) -> str:
+def normalize_for_matching(value: str) -> str:
     # `_UNSAFE_CHARS_RE` (`\w`, unicode-aware) -- not an ASCII-only `[a-z0-9]` class, which
     # collapses any non-Latin-script title (confirmed live: two distinct Greek-titled works,
     # "Ἰδύλλια" and "Ἐπιγράμματα", both normalized to "" and were wrongly treated as the same work).
@@ -233,7 +233,7 @@ def authors_plausibly_match(author_a: str, author_b: str) -> bool:
     guessing that an anonymous-attributed text and a named author's text
     are the same work.
     """
-    a, b = _normalize_for_matching(author_a), _normalize_for_matching(author_b)
+    a, b = normalize_for_matching(author_a), normalize_for_matching(author_b)
     if not a or not b:
         return False
     if a == "unknown" or b == "unknown":
@@ -274,14 +274,14 @@ def find_matching_work_folder(raw_dir: Path, title: str, original_author: str) -
     raw_dir = Path(raw_dir)
     if not raw_dir.is_dir():
         return None
-    normalized_title = _normalize_for_matching(title)
+    normalized_title = normalize_for_matching(title)
     for folder in sorted(raw_dir.iterdir()):
         if not folder.is_dir():
             continue
         anchor = oldest_parseable_file(folder)
         if anchor is None:
             continue
-        if _normalize_for_matching(anchor.work_label) == normalized_title and authors_plausibly_match(
+        if normalize_for_matching(anchor.work_label) == normalized_title and authors_plausibly_match(
             anchor.author, original_author
         ):
             return folder

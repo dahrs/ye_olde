@@ -615,3 +615,146 @@ def discover_perseus_cts_urls(repo: str, *, branch: str = "master") -> list[str]
         ):
             urls.append(f"https://raw.githubusercontent.com/{repo}/{branch}/{path}")
     return urls
+
+
+# ---------------------------------------------------------------------------
+# Perseus citation sections (spec §14's data plan) -- no LLM anywhere below
+# ---------------------------------------------------------------------------
+
+Citation = tuple[str, ...]
+
+# A citable division: TEI P5 `<div type="textpart" n="...">`, or the legacy P3/P4 `<div1>`-`<div7>`.
+_LEGACY_DIV_RE = re.compile(r"^div[1-7]$")
+# P5 documents wrap the whole text in a `<div type="edition|translation" n="urn:...">`, whose
+# `n` is the document's own URN and so never matches between an edition and its translation.
+_WRAPPER_DIV_TYPES = {"edition", "translation", "commentary"}
+# Headings ("BOOK I", "CHAPTER IV") are usually a translator's or editor's addition with no
+# counterpart on the other side, so they're dropped from section text.
+_SECTION_SKIP_TAGS = _SKIP_DESCENDANT_TAGS | {"head"}
+
+
+@dataclass(frozen=True)
+class TeiDocument:
+    """One edition or translation of a Perseus work, fetched and parsed.
+
+    `author` is the header author for an edition and the translator (or
+    plain editor) for a translation. `year` is a translation's publication
+    year from its TEI header or CTS description; it is `None` for an
+    edition, whose composition year this module only gets from an LLM
+    (`_composition_year`), which the section path deliberately avoids.
+    """
+
+    role: Role
+    urn: str
+    lang: str
+    url: str
+    author: str | None
+    year: int | None
+    root: ElementTree.Element
+
+
+@dataclass(frozen=True)
+class PerseusWork:
+    work_lang: str
+    title: str
+    original_author: str | None
+    documents: list[TeiDocument]
+
+
+def fetch_perseus_work(cts_url: str, *, translation_langs: set[str] | None = None) -> PerseusWork:
+    """Fetches a Perseus work's `__cts__.xml` and every edition and
+    translation it lists (commentaries and AI drafts are skipped, a document
+    that can't be fetched is logged and skipped), without any LLM call.
+    With `translation_langs`, only editions in the work's own language and
+    translations into those languages are downloaded; if the work has no
+    such translation, nothing but the `__cts__.xml` is.
+    """
+    response = httpx.get(cts_url, timeout=_HTTP_TIMEOUT_SECONDS, headers={"User-Agent": _USER_AGENT})
+    response.raise_for_status()
+    work_lang, title, entries = _parse_cts_work(response.content)
+    base_url = cts_url.rsplit("/", 1)[0] + "/"
+    documents: list[TeiDocument] = []
+    original_author: str | None = None
+    if translation_langs is not None:
+        entries = [e for e in entries if e.lang == work_lang or (e.role != "edition" and e.lang in translation_langs)]
+        if not any(e.role == "translation" for e in entries):
+            entries = []
+    for entry in entries:
+        if entry.role == "commentary":
+            continue
+        if _ai_draft_provenance(entry.label, entry.description) is not None:
+            _log.info("skipping AI-draft %s %s of %s", entry.role, entry.urn, title)
+            continue
+        doc_url = base_url + entry.urn.split(":")[-1] + ".xml"
+        try:
+            doc_response = httpx.get(doc_url, timeout=_HTTP_TIMEOUT_SECONDS, headers={"User-Agent": _USER_AGENT})
+            doc_response.raise_for_status()
+        except httpx.HTTPError as exc:
+            _log.warning("skipping %s (%s %s): could not fetch %s: %s", title, entry.role, entry.urn, doc_url, exc)
+            continue
+        root = _parse_xml(doc_response.content)
+        header_author = _tei_author(root)
+        original_author = original_author or header_author
+        if entry.role == "edition" and entry.lang == work_lang:
+            author, year = header_author, None
+        else:
+            author = _tei_translator(root) or _tei_plain_editor(root) or _extract_role_name(entry.description)
+            year = _tei_publication_year(root) or _extract_year(entry.description)
+        role: Role = "edition" if entry.role == "edition" else "translation"
+        documents.append(
+            TeiDocument(role=role, urn=entry.urn, lang=entry.lang, url=doc_url, author=author, year=year, root=root)
+        )
+    return PerseusWork(work_lang=work_lang, title=title, original_author=original_author, documents=documents)
+
+
+def _citable_n(elem: ElementTree.Element) -> str | None:
+    tag = _local_tag(elem)
+    if tag != "div" and not _LEGACY_DIV_RE.match(tag):
+        return None
+    if elem.get("type") in _WRAPPER_DIV_TYPES:
+        return None
+    n = (elem.get("n") or "").strip()
+    if not n or n.startswith("urn:"):
+        return None
+    return n
+
+
+def tei_citation_sections(root: ElementTree.Element) -> dict[Citation, str]:
+    """A TEI document's text keyed by citation path, in document order:
+    `("1", "2", "3")` for book 1, chapter 2, section 3. Text directly in a
+    division (not in a citable child) goes to that division's own path; a
+    `<milestone unit="section" n="...">` inside a division starts a deeper
+    key. Notes, headings and other apparatus are dropped. Raises
+    `ValueError` if the document has no `<body>`.
+    """
+    body = root.find(f".//{_tei_ns(root)}body")
+    if body is None:
+        raise ValueError("no <body> found in TEI document")
+    parts: dict[Citation, list[str]] = {}
+
+    def add(key: Citation, text: str | None) -> None:
+        if text:
+            parts.setdefault(key, []).append(text)
+
+    def walk(elem: ElementTree.Element, path: Citation, milestone: list[str]) -> None:
+        def key() -> Citation:
+            return (*path, milestone[0]) if milestone else path
+
+        add(key(), elem.text)
+        for child in elem:
+            n = _citable_n(child)
+            tag = _local_tag(child)
+            if n is not None:
+                walk(child, (*path, n), [])
+            elif tag == "milestone":
+                if child.get("unit") == "section" and child.get("n"):
+                    milestone[:] = [str(child.get("n")).strip()]
+            elif tag not in _SECTION_SKIP_TAGS:
+                walk(child, path, milestone)
+                if tag in _BLOCK_CONTENT_TAGS:
+                    add(key(), " ")
+            add(key(), child.tail)
+
+    walk(body, (), [])
+    sections = {key: " ".join("".join(texts).split()) for key, texts in parts.items()}
+    return {key: text for key, text in sections.items() if text}

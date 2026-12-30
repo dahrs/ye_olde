@@ -554,3 +554,63 @@ def test_discover_perseus_cts_urls_raises_on_truncated_tree(monkeypatch):
     monkeypatch.setattr(ss.httpx, "get", lambda *a, **k: _response(200, json={"truncated": True, "tree": []}))
     with pytest.raises(ValueError):
         ss.discover_perseus_cts_urls("PerseusDL/canonical-latinLit")
+
+
+# --- citation sections (spec §14) -------------------------------------------
+
+
+def test_fetch_perseus_work_returns_documents_without_any_llm_call(monkeypatch):
+    base = "https://raw.githubusercontent.com/PerseusDL/canonical-latinLit/master/data/phi0690/phi003/"
+    routes = {
+        base + "__cts__.xml": _response(200, content=_CTS_XML),
+        base + "phi0690.phi003.perseus-lat2.xml": _response(200, content=_LAT_TEI_XML),
+        base + "phi0690.phi003.perseus-eng2.xml": _response(200, content=_ENG_TEI_XML),
+    }
+    monkeypatch.setattr(ss.httpx, "get", _fake_httpx_get(routes))
+    monkeypatch.setattr(ss, "call_llm_json", lambda *a, **k: pytest.fail("no LLM call expected"))
+
+    work = ss.fetch_perseus_work(base + "__cts__.xml", translation_langs={"eng"})
+
+    assert (work.work_lang, work.title, work.original_author) == ("lat", "Aeneid", "P. Vergilius Maro")
+    edition, translation = work.documents
+    assert (edition.role, edition.year, edition.author) == ("edition", None, "P. Vergilius Maro")
+    assert (translation.role, translation.year, translation.author) == ("translation", 1910, "Theodore C. Williams")
+
+
+def test_fetch_perseus_work_downloads_nothing_more_without_a_wanted_translation(monkeypatch):
+    base = "https://raw.githubusercontent.com/PerseusDL/canonical-latinLit/master/data/phi0690/phi003/"
+    monkeypatch.setattr(ss.httpx, "get", _fake_httpx_get({base + "__cts__.xml": _response(200, content=_CTS_XML)}))
+    work = ss.fetch_perseus_work(base + "__cts__.xml", translation_langs={"deu"})
+    assert work.documents == []
+
+
+def _tei_body(body: str) -> bytes:
+    return f'<TEI xmlns="http://www.tei-c.org/ns/1.0"><text><body>{body}</body></text></TEI>'.encode()
+
+
+def test_tei_citation_sections_keys_text_by_nested_citation_and_skips_apparatus():
+    root = ss._parse_xml(
+        _tei_body(
+            '<div type="edition" n="urn:cts:greekLit:tlg0032.tlg011.perseus-grc2">'
+            '<div type="textpart" subtype="chapter" n="1"><head>CHAPTER I</head>'
+            '<div type="textpart" subtype="section" n="1"><p>Alpha <note>a note</note>beta.</p><p>Gamma.</p></div>'
+            '<div type="textpart" subtype="section" n="2"><p>Delta<pb n="5"/> epsilon.</p></div>'
+            "</div></div>"
+        )
+    )
+    assert ss.tei_citation_sections(root) == {("1", "1"): "Alpha beta. Gamma.", ("1", "2"): "Delta epsilon."}
+
+
+def test_tei_citation_sections_splits_on_section_milestones_and_reads_legacy_divs():
+    root = ss._parse_xml(
+        b"<TEI.2><text><body>"
+        b'<div1 type="book" n="1"><p>Before. <milestone unit="section" n="1"/>One. '
+        b'<milestone unit="para"/>still one. <milestone unit="section" n="2"/>Two.</p></div1>'
+        b"</body></text></TEI.2>"
+    )
+    assert ss.tei_citation_sections(root) == {("1",): "Before.", ("1", "1"): "One. still one.", ("1", "2"): "Two."}
+
+
+def test_tei_citation_sections_raises_without_body():
+    with pytest.raises(ValueError, match="body"):
+        ss.tei_citation_sections(ss._parse_xml(b"<TEI.2><text/></TEI.2>"))

@@ -62,8 +62,9 @@ src/ye_olde/
 search_api/         # standalone service (spec §10) — deployed to Google Cloud Run,
                      # separately from the pipeline above; see search_api/README.md
 contributions/      # community-submitted JSON entries (§3b), validated by CI on PR
-data/               # corpora/index artifacts (raw/processed/index); data/bible is gitignored
+data/               # corpora/index artifacts (raw/processed/index); data/bible, data/perseus_sections, data/splits are gitignored
 scripts/            # CLI entrypoints (ingestion runner, translate demo)
+eval/               # manual evaluation: alignment benchmarks, translation scoring (eval/README.md)
 tests/              # unit/ and integration/
 ```
 
@@ -449,6 +450,26 @@ are only paired within one numbering family (the Vulgate and Septuagint number t
 differently from Protestant editions); see `ye_olde.ingest.bible`. The pairs can be indexed with
 step 2 (`--processed-dir data/bible/processed`), but embedding ~290k pairs on the Pi's CPU would
 take days: do that on a GPU.
+
+**6. Build Perseus passage pairs (`scripts/build_perseus_sections.py`)** — more training data
+(spec §14), with no LLM: every PerseusDL work with an English translation, its original and
+translation paired passage by passage wherever they share a TEI citation number (book, chapter,
+section). Only works already acquired under `data/raw/` are paired (their folder gives the
+composition year). Resumable (`data/perseus_sections/progress.json`):
+```
+python scripts/build_perseus_sections.py              # both canonical-greekLit and -latinLit
+python scripts/build_perseus_sections.py --only tlg0032 --limit 5
+```
+Output goes to `data/perseus_sections/processed/`, a gitignored symlink to the external drive.
+Passages over 3,000 characters on either side are dropped; see `ye_olde.ingest.perseus_sections`.
+
+**7. Build the train/dev/test split (`scripts/build_splits.py`)** — writes
+`data/splits/{train,dev,test}.jsonl` (gitignored symlink to the external drive) from steps 1, 5
+and 6, holding out whole Bible books and whole works as `data/catalog/eval_split.yaml` lists:
+```
+python scripts/build_splits.py
+```
+Scoring a system on the test split is in `eval/README.md` ("Translation quality").
 
 ## Search API (spec §10)
 

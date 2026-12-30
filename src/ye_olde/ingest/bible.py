@@ -13,7 +13,7 @@ therefore only paired within one family. The New Testament is numbered
 the same everywhere, so it is paired across families.
 
 **Sanity filter.** A pair whose character-length ratio falls outside
-`_MIN_LENGTH_RATIO`/`_MAX_LENGTH_RATIO` is dropped and counted, as a
+`pair_filters.MIN_LENGTH_RATIO`/`MAX_LENGTH_RATIO` is dropped and counted, as a
 guard against residual numbering differences (a verse split differently
 in one edition) and empty or placeholder verses.
 
@@ -37,6 +37,7 @@ from ..common.logging import get_logger
 from ..common.tokenize import tokenize
 from .align import PairRecord
 from .corpus_files import build_corpus_filename
+from .pair_filters import length_ratio_ok
 
 _log = get_logger(__name__)
 
@@ -44,12 +45,6 @@ _log = get_logger(__name__)
 NT_BOOKS = frozenset(
     "MAT MAR LUK JOH ACT ROM 1CO 2CO GAL EPH PHI COL 1TH 2TH 1TI 2TI TIT PHM HEB JAM 1PE 2PE 1JO 2JO 3JO JUD REV".split()
 )
-
-# Loose bounds on len(source) / len(target) in characters: verse
-# translations vary a lot (a terse Latin verse against a paraphrase), so
-# only clear outliers are dropped. Open, untuned constants.
-_MIN_LENGTH_RATIO = 0.25
-_MAX_LENGTH_RATIO = 4.0
 
 _VPL_LINE_RE = re.compile(r"^(?P<book>[0-9A-Z]{3}) (?P<chapter>\d+):(?P<verse>\d+)(?P<suffix>[a-zα-ω]*) (?P<text>.*)$")
 # Extra verses carry a letter suffix (`1KI 5:14a`). The Septuagint uses
@@ -154,8 +149,7 @@ def pair_editions(
         if not source_text or not target_text:
             stats.empty += 1
             continue
-        ratio = len(source_text) / len(target_text)
-        if not _MIN_LENGTH_RATIO <= ratio <= _MAX_LENGTH_RATIO:
+        if not length_ratio_ok(source_text, target_text):
             stats.length_ratio_outliers += 1
             stats.outlier_books[book] = stats.outlier_books.get(book, 0) + 1
             continue
