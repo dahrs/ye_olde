@@ -1,0 +1,15 @@
+{
+  "id": "KAGGLE_USERNAME/ye-olde-finetune",
+  "title": "ye-olde-finetune",
+  "code_file": "kaggle_finetune.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "KAGGLE_USERNAME/ye-olde-train"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}
