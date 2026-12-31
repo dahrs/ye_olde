@@ -125,7 +125,7 @@ def _match_rank(hit: retrieval.LookupHit, lemma: str | None) -> int | None:
 
 
 def _best_attested(
-    hits: list[retrieval.LookupHit], lemma: str | None, *, term_token_count: int
+    hits: list[retrieval.LookupHit], lemma: str | None, *, term: str, term_token_count: int
 ) -> tuple[retrieval.LookupHit, str] | None:
     # Unusable hits (no highlighted_span to extract a word-level form from,
     # a rejected near-spelling, or below the confidence threshold) are
@@ -143,6 +143,14 @@ def _best_attested(
         # translates a whole phrase the term is only part of: production
         # check, 2026-12-28, καὶ came back as "supplicating and entreating".
         if hit.link_token_count is not None and hit.link_token_count > term_token_count:
+            continue
+        # A lowercase word matched to a corpus token whose lemma is
+        # capitalized is a common noun matched to its use as a name: ἥλιος
+        # ("the sun") came back as "Helios" through Ἥλιον (lemma Ἥλιος) in
+        # the Hymn to Helios (2026-12-29 baseline). The lemma, not the
+        # surface form, so a sentence-initial "Discite" (lemma disco) still
+        # counts for "discit".
+        if term[:1].islower() and (hit.matched_lemma or "")[:1].isupper():
             continue
         # An unknown distance (an older search_api) sorts after every known one.
         distance = hit.edit_distance if hit.edit_distance is not None else 1_000
@@ -179,10 +187,10 @@ def resolve(
     """
     term_token_count = max(len(term.split()), 1)
     hits = retrieval.lookup(term, lang_a, year_a, lang_b, year_b, lemma=lemma)
-    best = _best_attested(hits, lemma, term_token_count=term_token_count)
+    best = _best_attested(hits, lemma, term=term, term_token_count=term_token_count)
     if best is None and lemma is not None and lemma.casefold() != term.casefold():
         hits = retrieval.lookup(lemma, lang_a, year_a, lang_b, year_b, lemma=lemma)
-        best = _best_attested(hits, lemma, term_token_count=term_token_count)
+        best = _best_attested(hits, lemma, term=term, term_token_count=term_token_count)
     if best is not None:
         hit, span = best
         return FallbackResult(

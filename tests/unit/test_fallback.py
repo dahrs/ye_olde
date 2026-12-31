@@ -189,3 +189,12 @@ def test_resolve_marks_a_word_unattested_when_only_phrase_links_match(monkeypatc
     monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
     result = fallback.resolve("οὐχ", "grc", 100, "eng", 1910, lemma="οὐ")
     assert result.status == "unattested"
+
+
+def test_resolve_rejects_a_name_sense_for_a_lowercase_common_noun(monkeypatch):
+    # Found in the 2026-12-29 baseline: ἥλιος (the sun) matched Ἥλιον, lemma
+    # Ἥλιος (the god), and came back "Helios".
+    hits = [_hit("Helios", 0.85, matched_surface="Ἥλιον", edit_distance=1, matched_lemma="Ἥλιος")]
+    monkeypatch.setattr(fallback.retrieval, "lookup", lambda *a, **k: hits)
+    result = fallback.resolve("ἥλιος", "grc", 100, "eng", 1917, lemma="ἥλιος")
+    assert result.status == "unattested"

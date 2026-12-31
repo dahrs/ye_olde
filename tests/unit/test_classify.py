@@ -157,3 +157,11 @@ def test_classify_fills_in_from_cache_only_when_this_calls_tag_is_unverifiable(m
 
     tags = classify.classify("þe", "enm", 1400)
     assert tags[0].upos == "DET"  # unverifiable ("X") -> cache fills it in
+
+
+def test_is_name_false_for_a_lowercase_token_even_when_tagged_as_a_name():
+    # ἥλιος ("the sun") was tagged MISC and rendered "Helios" (2026-12-29 baseline)
+    sun = classify.TokenTag(text="ἥλιος", lemma="ἥλιος", upos="PROPN", feats=None, deprel="nsubj", ner="MISC")
+    helios = classify.TokenTag(text="Ἥλιος", lemma="Ἥλιος", upos="PROPN", feats=None, deprel="nsubj", ner="MISC")
+    assert sun.is_name is False
+    assert helios.is_name is True

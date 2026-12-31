@@ -79,7 +79,15 @@ class TokenTag(BaseModel):
         kind — spec §2's CLS branch: a name bypasses sense-retrieval
         entirely (§4's "Period name-form lookup", now just `/attest`
         filtered to `ner=PER`/etc., not a separate registry lookup).
+
+        A token that starts with a lowercase letter is never a name, whatever
+        `ner` says: the editions this project reads (Perseus Greek and Latin,
+        the Bible, edited English texts) capitalize proper names, and the
+        tagger was seen tagging common nouns that double as a god's name as
+        names (ἥλιος "the sun" became "Helios", 2026-12-29 baseline).
         """
+        if self.text[:1].islower():
+            return False
         return self.ner != "O"
 
 
