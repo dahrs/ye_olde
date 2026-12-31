@@ -62,9 +62,10 @@ src/ye_olde/
 search_api/         # standalone service (spec §10) — deployed to Google Cloud Run,
                      # separately from the pipeline above; see search_api/README.md
 contributions/      # community-submitted JSON entries (§3b), validated by CI on PR
-data/               # corpora/index artifacts (raw/processed/index); data/bible, data/perseus_sections, data/splits are gitignored
+data/               # corpora/index artifacts (raw/processed/index); data/bible, data/perseus_sections, data/splits, data/training are gitignored
 scripts/            # CLI entrypoints (ingestion runner, translate demo)
 eval/               # manual evaluation: alignment benchmarks, translation scoring (eval/README.md)
+training/           # cloud fine-tuning script and Kaggle notebook (training/README.md)
 tests/              # unit/ and integration/
 ```
 
@@ -463,13 +464,28 @@ python scripts/build_perseus_sections.py --only tlg0032 --limit 5
 Output goes to `data/perseus_sections/processed/`, a gitignored symlink to the external drive.
 Passages over 3,000 characters on either side are dropped; see `ye_olde.ingest.perseus_sections`.
 
-**7. Build the train/dev/test split (`scripts/build_splits.py`)** — writes
-`data/splits/{train,dev,test}.jsonl` (gitignored symlink to the external drive) from steps 1, 5
-and 6, holding out whole Bible books and whole works as `data/catalog/eval_split.yaml` lists:
+**7. Split Perseus passages into sentences (`scripts/split_perseus_sentences.py`)** — aligns the
+sentences inside each step-6 passage by length (Gale-Church, `ye_olde.ingest.length_align`), no
+LLM, ~75 s for all of them; writes `data/perseus_sections/sentences/`:
+```
+python scripts/split_perseus_sentences.py
+```
+
+**8. Build the train/dev/test split (`scripts/build_splits.py`)** — writes
+`data/splits/{train,dev,test}.jsonl` (gitignored symlink to the external drive) from steps 1, 5,
+6 and 7, holding out whole Bible books and whole works as `data/catalog/eval_split.yaml` lists:
 ```
 python scripts/build_splits.py
 ```
 Scoring a system on the test split is in `eval/README.md` ("Translation quality").
+
+**9. Export training data for a cloud GPU (`scripts/export_training_data.py`)** — writes
+`data/training/<name>/` and `<name>.zip` (gitignored symlink to the external drive): training
+and dev examples tagged with both languages and years, the evaluation samples, and the training
+script. Uploading it to Kaggle and training are in `training/README.md`:
+```
+python scripts/export_training_data.py --name ye-olde-train
+```
 
 ## Search API (spec §10)
 

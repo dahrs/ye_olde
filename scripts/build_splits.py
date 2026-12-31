@@ -31,7 +31,12 @@ from ye_olde.ingest.splits import Split, SplitConfig, load_split_config, record_
 
 _log = get_logger(__name__)
 
-_DEFAULT_INPUT_DIRS = [Path("data/processed"), Path("data/bible/processed"), Path("data/perseus_sections/processed")]
+_DEFAULT_INPUT_DIRS = [
+    Path("data/processed"),
+    Path("data/bible/processed"),
+    Path("data/perseus_sections/processed"),
+    Path("data/perseus_sections/sentences"),
+]
 _SPLITS: tuple[Split, ...] = ("train", "dev", "test")
 
 

@@ -161,3 +161,22 @@ the Search API index when the first baseline was taken (2026-12-29), so the
 pipeline's lookups could retrieve their own test pairs. "All refs" scores are
 inflated by the King James family (Webster, RV, ASV are revisions of it); compare
 systems on the same column, not across columns.
+
+## Sentence alignment inside Perseus passages
+
+`sentence_align_eval.py` compares settings of the length-based aligner
+(`ye_olde.ingest.length_align`) by asking the configured LLM to score sample
+sentence pairs (`alignment_methods.llm_score`, the shared calibrated prompt).
+Judgments are cached in `outputs/sentence_align/judged.jsonl`.
+
+```bash
+python eval/sentence_align_eval.py --sample 60
+```
+
+Result, 2026-12-31 (60 passages, Claude via the Claude Code CLI): the default
+(Greek split at `.`/`;` only) and a variant also splitting Greek at the raised
+dot with 2-3/3-2 groups tied (mean 0.883 vs 0.882, 75% faithful, 5% wrong for
+both; 0.90 vs 0.90 on the 14 pairs that differed), so the simpler default was
+kept. Bead cost barely flags bad pairs (costliest fifth: 0.856), so no cost
+threshold is applied; two of the three wrong pairs were bare speaker labels,
+now dropped by `split_perseus_sentences.py --min-chars`.
