@@ -36,8 +36,10 @@ the Pi except the smoke test below; the Pi prepares the data and scores the resu
    hand), create an API token: Settings → API → **Create New Token**. Kaggle
    shows a token starting `KGAT_` once. Put it on the Pi in
    `~/.kaggle/access_token` (one line, then `chmod 600 ~/.kaggle/access_token`).
-   Never paste it into a chat, a commit or a command line. The Pi side then needs
-   the `kaggle` command-line tool installed into the project venv.
+   Never paste it into a chat, a commit or a command line. The `kaggle`
+   command-line tool comes with the `training` extra
+   (`uv sync --extra dev --extra ingest --extra training`); check it with
+   `uv run kaggle datasets list --mine`.
 
 Without a token, do steps 2-3 of "The whole loop" in the browser; the zip is at
 `/media/dahrs/My_passport/ye_olde-training/ye-olde-train.zip` on the reference Pi.

@@ -43,6 +43,9 @@ dev = [
     "types-jsonschema>=4",
     "types-beautifulsoup4>=4.12",
 ]
+training = [
+    "kaggle>=2.2.6",
+]
 
 [build-system]
 requires = ["hatchling"]

@@ -10,7 +10,7 @@ Two independent environments — don't mix their commands up.
 ## Root package (`ye_olde`)
 
 ```
-uv sync --extra dev --extra ingest
+uv sync --extra dev --extra ingest --extra training
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src
@@ -33,7 +33,10 @@ pytest tests -q
 installed here), not a claim that local dev needs two copies of largely-overlapping heavy
 dependencies (`torch`/`sentence-transformers`/`pyarrow` are needed by both). Root's `.venv` has
 the 3 packages `search_api` needs that the `ye_olde[ingest]` extra doesn't (`fastapi`, `uvicorn`,
-`huggingface_hub`) installed ad hoc via `uv pip install --python .venv/bin/python ...` — run
+`huggingface_hub`) installed ad hoc via `uv pip install --python .venv/bin/python ...`. **`uv sync` removes them**
+(it deletes anything not in `uv.lock`); reinstall after every sync with
+`uv pip install --python .venv/bin/python "fastapi>=0.115" "uvicorn[standard]>=0.32"`. The
+`training` extra is only the Kaggle CLI (not in CI) — run
 `search_api`'s own test/lint/type-check commands above with `../.venv/bin/python -m <tool>` in
 place of a `search_api/.venv`. Local-only convenience, not documented in `search_api/README.md`
 (that file is for third-party deployers, who should follow its own separate-venv instructions).
